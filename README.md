@@ -1,0 +1,61 @@
+# Accessible Running Game
+
+An audio-only endless running game for blind and visually impaired players. There is nothing you need to see. You run across an endless open field, steering by ear around buzzing obstacles and toward chiming power-ups, and try to get as far as you can.
+
+## Running it
+
+```bash
+uv run accessible-running-game
+```
+
+The game opens on a main menu with Start running, How to play, Learn game sounds, and Exit. Use the up and down arrows (or W and S) to move, Enter to choose, and Escape to go back. Home and End jump to the first and last item. Control stops speech anywhere.
+
+Learn game sounds is the best place to start. Every sound in the game is listed there with what it means, and pressing Enter plays it exactly as you will hear it in the game.
+
+## Controls
+
+W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
+
+## Speed
+
+Speed works like a treadmill. It goes from 0, standing still, up to 30, a full sprint, and the game always starts at 0. At speed 0 the world keeps making sound but you don't move, turning and jumping do nothing, and only W gets you going again, so it works like a pause.
+
+Every speed change plays a short tick whose pitch matches your speed, low for slow and high for fast. Once you stop changing speed, the new speed is spoken once, so holding W says one number instead of thirty. Hitting a limit plays a dull bonk.
+
+Each footstep moves you a whole step on the grid. At speed 1 you take one step per second and each step covers 3 squares. At speed 30 you take one step every 0.3 seconds and each step covers 10 squares. Speeds in between scale smoothly. You glide forward between footsteps, so sounds around you fade in and out smoothly instead of jumping. Speeds 1 to 12 use a heel-and-toe walking footstep, and speeds 13 to 30 use a punchier running footstep.
+
+## Obstacles and jumping
+
+Obstacles make a rough, buzzing double pulse. They are placed in stereo around you, relative to the way you are facing. If one sounds like it's on your right, turn left. If it sounds like it's on your left, turn right. They ping faster and louder as you get closer, like a parking sensor, and anything behind you sounds muffled and quieter. A soft click plays every 15 degrees you turn.
+
+Space makes you jump. You stay in the air for 2 seconds, moving at double your current speed, and nothing can hit you. You hear a springy takeoff, rushing wind while you fly, and a landing thud, with a bright glint for each obstacle you sail over. You can't jump again while you're in the air, or while you're stopped. Jumping doesn't change your chosen speed, and the jump boost ignores the tired speed limit.
+
+## Energy
+
+You start with 100 percent energy. Moving drains it, and faster speeds drain it much faster. At top speed, going from 100 to 50 percent takes about two minutes. Standing still doesn't drain it at all.
+
+Below 50 percent you get tired, and your top speed drops gradually as your energy keeps falling. When tiredness forces your speed down you hear a soft sighing slide. You get spoken warnings at 50, 25, and 10 percent, and below 25 percent you can hear yourself breathing hard. If energy reaches 0 you lose a life.
+
+## Power-ups
+
+Power-ups make smooth bell sounds, the opposite of the rough obstacle buzz. They can be off to your left, off to your right, or straight ahead. Turn toward them and run into them. Energy power-ups sound like two bright chimes leaping upward and give back 10 to 20 percent energy, never above 100. Extra-life power-ups sound like a warm, low heartbeat chime and give you one more life. Each one plays its own confirmation sound and tells you what you got.
+
+## Lives
+
+You start with one life. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear how far you ran, how long you lasted, how many obstacles you jumped, and how many power-ups you collected.
+
+## How the sounds are made
+
+Every sound is generated from mathematics when the game starts, in `src/accessible_running_game/synth.py`. There are no audio files. Sounds are built from sine waves, sawtooth waves, pitch sweeps, and seeded random noise, shaped with Butterworth filters from scipy and volume envelopes from numpy. Seeding the noise means the game sounds the same every time.
+
+## Speech
+
+Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite queue in `speech.py`. Only one sentence is given to the voice at a time, so nothing gets cut off mid-word. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. Urgent news, like losing a life, jumps ahead of the line. And news that has gone stale, like a speed that already changed again, is dropped.
+
+## Tuning and tests
+
+Every number in the game, including speeds, energy drain, spawn rates, and hearing distance, lives in `src/accessible_running_game/config.py`. Run the tests with:
+
+```bash
+uv run pytest
+```

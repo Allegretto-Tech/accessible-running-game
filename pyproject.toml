@@ -1,0 +1,30 @@
+[project]
+name = "accessible-running-game"
+version = "0.1.0"
+description = "An audio-only endless running game for blind players, with fully synthesized sound."
+readme = "README.md"
+authors = [
+    { name = "lawrenceper", email = "lawrenceperez2010@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.5",
+    "pygame-ce>=2.5.8",
+    "pyttsx3>=2.99",
+    "scipy>=1.18.1",
+]
+
+[project.scripts]
+accessible-running-game = "accessible_running_game:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

@@ -1,0 +1,407 @@
+"""
+The application shell: the window, sound, speech, and menus.
+
+Main menu items: Start running, How to play, Learn game sounds, and
+Exit. Up and Down arrows move (wrapping at the ends), Home and End
+jump to the first and last item, Enter chooses, Escape goes back (or
+exits from the main menu), and Control stops speech.
+
+The window draws a small text readout of the game for any sighted
+helper sitting nearby, but nothing in it is needed to play.
+"""
+
+from dataclasses import dataclass
+
+import pygame
+
+from . import game, sounds
+from .speech import HIGH, Speech
+
+FPS = 60
+QUIT = "quit"
+
+
+@dataclass
+class MenuItem:
+    label: str
+    value: object = None
+    description: str = ""
+    action: object = None  # if set, run it and stay in the menu
+
+    def spoken(self, index, count):
+        text = f"{self.label}, {index + 1} of {count}."
+        if self.description:
+            text += f" {self.description}"
+        return text
+
+
+class App:
+    def __init__(self):
+        sounds.init_mixer()
+        pygame.init()
+
+        self.screen = pygame.display.set_mode((640, 220))
+        pygame.display.set_caption("Accessible Running Game")
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.Font(None, 30)
+        self._lines = []
+
+        self.speech = Speech()
+        self.speech.say("Loading sounds.", key="loading")
+        self.speech.pump()
+        self.sounds = sounds.SoundBank()
+
+    # --------------------------------------------------------------
+    # Frames
+    # --------------------------------------------------------------
+
+    def frame_dt(self):
+        """
+        Seconds since the last frame (also caps the frame rate).
+        """
+
+        return self.clock.tick(FPS) / 1000.0
+
+    def show_text(self, *lines):
+        self._lines = list(lines)
+
+    def draw_status(self, g):
+        if g.over:
+            self.show_text("Game over", f"Distance {round(g.distance)} squares")
+            return
+        flags = []
+        if g.airborne:
+            flags.append("in the air")
+        if g.safe:
+            flags.append("safe")
+        self.show_text(
+            f"Speed {g.speed} (top {g.cap})   Energy {round(g.energy)}%   "
+            f"Lives {g.lives}",
+            f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg",
+            ", ".join(flags),
+        )
+
+    def end_frame(self):
+        self.screen.fill((10, 10, 20))
+        for i, line in enumerate(self._lines):
+            if line:
+                img = self.font.render(line, True, (230, 230, 230))
+                self.screen.blit(img, (20, 20 + i * 36))
+        pygame.display.flip()
+        self.speech.pump()
+
+    def close(self):
+        self.speech.shutdown()
+        pygame.quit()
+
+    # --------------------------------------------------------------
+    # Menus
+    # --------------------------------------------------------------
+
+    def run_menu(self, title, items, index=0, intro=""):
+        """
+        Returns the chosen item's value, None for Escape, or QUIT if
+        the window was closed.
+        """
+
+        count = len(items)
+
+        def announce(prefix=""):
+            self.speech.say(prefix + items[index].spoken(index, count), interrupt=True)
+
+        announce(f"{title}. {intro} " if intro else f"{title}. ")
+
+        while True:
+            self.frame_dt()
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    return QUIT
+                if event.type != pygame.KEYDOWN:
+                    continue
+                key = event.key
+
+                if key in (pygame.K_LCTRL, pygame.K_RCTRL):
+                    self.speech.stop()
+                elif key == pygame.K_ESCAPE:
+                    self.sounds.play("menu_back")
+                    return None
+                elif key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s):
+                    step = -1 if key in (pygame.K_UP, pygame.K_w) else 1
+                    new = (index + step) % count
+                    wrapped = (step < 0 and new > index) or (step > 0 and new < index)
+                    index = new
+                    self.sounds.play("menu_wrap" if wrapped else "menu_move")
+                    announce()
+                elif key in (pygame.K_HOME, pygame.K_END):
+                    index = 0 if key == pygame.K_HOME else count - 1
+                    self.sounds.play("menu_move")
+                    announce()
+                elif key == pygame.K_F1:
+                    announce(f"{title}. Use up and down arrows, then Enter. ")
+                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+                    item = items[index]
+                    if item.action is not None:
+                        item.action()
+                    else:
+                        self.sounds.play("menu_select")
+                        return item.value
+
+            self.show_text(title, items[index].label)
+            self.end_frame()
+
+
+# ==================================================================
+# Learn game sounds
+# ==================================================================
+
+
+def _sound_items(app):
+    s = app.sounds
+
+    def obj(kind, pan, behind=False):
+        return lambda: s.play_object(kind, pan, 0.9, behind)
+
+    def steps(level):
+        def play():
+            s._step_count = 0
+            for _ in range(3):
+                s.play_footstep(level)
+                _wait(app, game.step_interval(level))
+
+        return play
+
+    def ticks(levels, up):
+        def play():
+            for level in levels:
+                s.play_speed_change(level, up)
+                _wait(app, 0.09)
+
+        return play
+
+    def fanfare(*names):
+        def play():
+            for name in names:
+                s.play(name)
+                _wait(app, 0.35)
+
+        return play
+
+    return [
+        ("Walking footsteps", "Your feet at speeds 1 to 12.", steps(6)),
+        ("Running footsteps", "Your feet at speeds 13 to 30.", steps(22)),
+        (
+            "Speeding up",
+            "W or Up Arrow. Each tick is one speed level, and the pitch rises "
+            "with your speed.",
+            ticks(range(1, 11), True),
+        ),
+        (
+            "Slowing down",
+            "S or Down Arrow. The pitch falls with your speed.",
+            ticks(range(10, 0, -1), False),
+        ),
+        ("Stopped", "Your speed reached 0.", lambda: s.play("speed_stopped")),
+        (
+            "Can't change speed",
+            "You are at top speed, too tired to go faster, or already stopped.",
+            lambda: s.play("speed_blocked"),
+        ),
+        (
+            "Turning",
+            "A soft click every 15 degrees you turn, in the ear you are turning "
+            "toward.",
+            lambda: s.play("turn_tick", pan=0.6),
+        ),
+        (
+            "Jump takeoff",
+            "Space bar. You spring into the air.",
+            lambda: s.play("jump_takeoff"),
+        ),
+        (
+            "In the air",
+            "Rushing wind for the whole 2 second jump. It fades just before you land.",
+            lambda: s.play("jump_air"),
+        ),
+        ("Landing", "Your feet hit the ground again.", lambda: s.play("jump_land")),
+        (
+            "Jumped an obstacle",
+            "A bright glint as you sail over an obstacle.",
+            lambda: s.play("obstacle_cleared"),
+        ),
+        (
+            "Obstacle straight ahead",
+            "A rough, buzzing double pulse. It pings faster and louder as you "
+            "get closer. Turn away or jump.",
+            obj("obstacle", 0.0),
+        ),
+        (
+            "Obstacle on your left",
+            "Turn right to avoid it.",
+            obj("obstacle", -0.8),
+        ),
+        (
+            "Obstacle on your right",
+            "Turn left to avoid it.",
+            obj("obstacle", 0.8),
+        ),
+        (
+            "Obstacle behind you",
+            "Muffled and quieter. You already got past it.",
+            obj("obstacle", 0.0, behind=True),
+        ),
+        (
+            "Energy power-up",
+            "Two bright, quick chimes leaping upward. Run into it for 10 to 20 "
+            "percent energy.",
+            obj("energy", 0.0),
+        ),
+        (
+            "Energy power-up on your right",
+            "Turn right toward it.",
+            obj("energy", 0.8),
+        ),
+        (
+            "Extra life power-up",
+            "A warm, low heartbeat chime. Run into it for one more life.",
+            obj("life", 0.0),
+        ),
+        (
+            "Extra life power-up on your left",
+            "Turn left toward it.",
+            obj("life", -0.8),
+        ),
+        (
+            "Energy collected",
+            "You grabbed an energy power-up.",
+            lambda: s.play("energy_collect"),
+        ),
+        (
+            "Extra life collected",
+            "You grabbed an extra life.",
+            lambda: s.play("life_collect"),
+        ),
+        (
+            "Getting tired",
+            "Low energy pulled your top speed down a level.",
+            lambda: s.play("tired_slowdown"),
+        ),
+        (
+            "Heavy breathing",
+            "Your energy is below 25 percent. The lower it gets, the more often "
+            "you hear it.",
+            lambda: s.play("breath"),
+        ),
+        (
+            "Low energy alarm",
+            "Your energy fell below 25 or 10 percent.",
+            lambda: s.play("energy_warning"),
+        ),
+        ("Hit an obstacle", "You crashed into an obstacle.", fanfare("obstacle_hit")),
+        ("Out of energy", "Your energy reached 0.", fanfare("energy_out")),
+        (
+            "Life lost",
+            "You lost a life but can keep going.",
+            lambda: s.play("life_lost"),
+        ),
+        (
+            "Safe",
+            "Ticks while you are safe for 3 seconds after losing a life.",
+            fanfare("safety_tick", "safety_tick", "safety_tick"),
+        ),
+        ("Safety over", "Obstacles can hurt you again.", lambda: s.play("safety_over")),
+        ("Game over", "No lives left.", lambda: s.play("game_over")),
+    ]
+
+
+def _wait(app, seconds):
+    """
+    Pause briefly (for sound sequences) while keeping speech alive.
+    """
+
+    end = pygame.time.get_ticks() + int(seconds * 1000)
+    while pygame.time.get_ticks() < end:
+        pygame.event.pump()
+        app.speech.pump()
+        pygame.time.wait(10)
+
+
+def run_sound_tutorial(app):
+    items = []
+    for label, description, play in _sound_items(app):
+        items.append(MenuItem(label, description=description, action=play))
+    return app.run_menu(
+        "Learn game sounds",
+        items,
+        intro="Press Enter to hear each sound. Escape goes back.",
+    )
+
+
+# ==================================================================
+# Main menu
+# ==================================================================
+
+HOW_TO_PLAY = (
+    "How to play. You are running across an endless open field. Your goal is to "
+    "run as far as you can. You start standing still at speed 0. "
+    "Speed works like a treadmill. W or Up Arrow speeds you up and S or Down "
+    "Arrow slows you down, from speed 1, a slow walk, up to speed 30, a full "
+    "sprint. Speed 0 works like a pause. "
+    "A or Left Arrow and D or Right Arrow turn you while you move. "
+    "Obstacles make a rough, buzzing sound, and they're placed in stereo. If one "
+    "sounds to your right, turn left. If it sounds to your left, turn right. Or "
+    "press Space to jump. You stay in the air for 2 seconds at double speed, and "
+    "nothing can hit you while you're up there. "
+    "Power-ups make smooth bell sounds. Turn toward them and run into them. "
+    "Energy power-ups give back 10 to 20 percent energy, and extra-life power-ups "
+    "give you one more life. "
+    "Moving uses energy, and sprinting uses it much faster. Below 50 percent you "
+    "get tired and your top speed drops. If energy hits 0, or you hit an obstacle, "
+    "you lose a life. You start with one life. "
+    "In the game, press E for energy, L for lives, and F1 for help. "
+    "Press Escape to go back to the menu."
+)
+
+
+def main():
+    app = App()
+    try:
+        _main_menu(app)
+    finally:
+        app.close()
+
+
+def _main_menu(app):
+    items = [
+        MenuItem("Start running", "start"),
+        MenuItem(
+            "How to play",
+            description="Press Enter to hear it.",
+            action=lambda: app.speech.say(HOW_TO_PLAY, interrupt=True, priority=HIGH),
+        ),
+        MenuItem("Learn game sounds", "sounds"),
+        MenuItem("Exit", "exit"),
+    ]
+    index = 0
+    intro = "Welcome to Accessible Running Game. Use up and down arrows, then Enter."
+
+    while True:
+        choice = app.run_menu("Main menu", items, index, intro)
+        intro = ""
+
+        if choice == QUIT:
+            return
+        if choice in (None, "exit"):
+            app.speech.say("Goodbye.", interrupt=True)
+            _wait(app, 1.2)
+            return
+
+        index = next(i for i, item in enumerate(items) if item.value == choice)
+
+        if choice == "start":
+            result = game.run_game(app)
+            if result == game.QUIT:
+                return
+            app.sounds.play("menu_back")
+        elif choice == "sounds":
+            if run_sound_tutorial(app) == QUIT:
+                return

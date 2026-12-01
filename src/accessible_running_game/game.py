@@ -1,0 +1,795 @@
+"""
+The running game itself.
+
+The Game class holds all the rules and knows nothing about the
+keyboard: the loop at the bottom of this file turns key presses into
+calls like game.change_speed(+1) or game.jump(), then calls
+game.update(dt, turn) once per frame. Keeping the rules separate from
+the keyboard means the whole game can be tested by a script.
+
+The world
+---------
+
+You run across an endless, open field measured in grid squares. You
+have a position and a heading (the way you are facing). W and S set
+your speed like a treadmill, A and D turn you. Obstacles and power-ups
+appear ahead of you, wherever you happen to be facing, and every
+sound is placed relative to your heading: straight ahead is centred,
+things to your right are in the right ear, and things behind you are
+muffled and quieter.
+
+Movement and footsteps
+----------------------
+
+Each speed level has a step interval (1 second at speed 1, down to
+0.3 seconds at speed 30) and a step length (3 squares at speed 1, up
+to 10 squares at speed 30). You glide forward smoothly at
+step_length / step_interval squares per second, and one footstep
+plays each time a full step's worth of time has passed. So one
+footstep always equals one step of 3 to 10 squares, but the sounds of
+the world move smoothly instead of jumping.
+"""
+
+import math
+import random
+from dataclasses import dataclass, field
+
+import pygame
+
+from . import config
+from .speech import HIGH, NORMAL, URGENT
+
+# Results returned by run_game.
+MENU = "menu"
+QUIT = "quit"
+
+
+# ==================================================================
+# Speed tables
+# ==================================================================
+
+
+def _fraction(level):
+    return (level - 1) / (config.MAX_SPEED - 1)
+
+
+def step_interval(level):
+    """
+    Seconds between footsteps at a speed level (1 to 30).
+    """
+
+    f = _fraction(level)
+    return config.SLOW_STEP_INTERVAL + f * (
+        config.FAST_STEP_INTERVAL - config.SLOW_STEP_INTERVAL
+    )
+
+
+def squares_per_step(level):
+    f = _fraction(level)
+    return config.SLOW_SQUARES_PER_STEP + f * (
+        config.FAST_SQUARES_PER_STEP - config.SLOW_SQUARES_PER_STEP
+    )
+
+
+def velocity(level):
+    """
+    Squares per second at a speed level. Speed 0 is standing still.
+    """
+
+    if level <= 0:
+        return 0.0
+    return squares_per_step(level) / step_interval(level)
+
+
+def drain_per_second(level):
+    """
+    Energy (percent) lost per second at a speed level.
+    """
+
+    if level <= 0:
+        return 0.0
+    ratio = level / config.MAX_SPEED
+    shape = config.DRAIN_FLOOR + (1 - config.DRAIN_FLOOR) * ratio**config.DRAIN_CURVE
+    return config.MAX_SPEED_DRAIN_PER_SECOND * shape
+
+
+def speed_cap(energy):
+    """
+    Your top speed. Full speed above 50% energy; below that it drops
+    gradually, all the way down to speed 3 near empty.
+    """
+
+    if energy >= config.TIRED_ENERGY:
+        return config.MAX_SPEED
+    cap = math.ceil(config.MAX_SPEED * energy / config.TIRED_ENERGY)
+    return max(config.MIN_TIRED_SPEED_CAP, min(config.MAX_SPEED, cap))
+
+
+# ==================================================================
+# Things in the world
+# ==================================================================
+
+
+@dataclass
+class Thing:
+    kind: str  # "obstacle", "energy", or "life"
+    x: float
+    y: float
+    born: float
+    next_ping: float = 0.0
+    cleared: bool = False  # jumped over (obstacles only)
+    extra: dict = field(default_factory=dict)
+
+    @property
+    def is_obstacle(self):
+        return self.kind == "obstacle"
+
+
+def _segment_distance(px, py, ax, ay, bx, by):
+    """
+    Shortest distance from point P to the line segment A-B. Used so
+    that even a big step can never skip straight through an obstacle.
+    """
+
+    abx, aby = bx - ax, by - ay
+    length_sq = abx * abx + aby * aby
+    if length_sq == 0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby) / length_sq))
+    return math.hypot(px - (ax + t * abx), py - (ay + t * aby))
+
+
+def _plural(n, word, plural=None):
+    return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
+
+
+HELP_TEXT = (
+    "W or Up Arrow speeds up, S or Down Arrow slows down. Hold them to change "
+    "speed quickly. Speed goes from 0, standing still, to 30. "
+    "A or Left Arrow and D or Right Arrow turn you while you move. "
+    "Space jumps for 2 seconds, clearing anything beneath you. "
+    "E speaks your energy and speed. L speaks your lives. "
+    "Obstacles buzz roughly. If one sounds to your right, turn left, and if it "
+    "sounds to your left, turn right, or jump over it. "
+    "Power-ups chime like bells. Turn toward them and run into them. "
+    "A high double chime is energy, a low heartbeat chime is an extra life. "
+    "Control stops speech. Press Escape twice to return to the main menu."
+)
+
+
+# ==================================================================
+# The game
+# ==================================================================
+
+
+class Game:
+    def __init__(self, sounds, speech, seed=None):
+        self.sounds = sounds
+        self.speech = speech
+        self.rng = random.Random(seed)
+
+        self.time = 0.0
+        self.over = False
+        self.game_over_reason = ""
+
+        # The player.
+        self.x = 0.0
+        self.y = 0.0
+        self.heading = 0.0  # degrees; turning right makes it bigger
+        self.speed = 0  # the chosen speed level, 0 to 30
+        self.energy = config.START_ENERGY
+        self.lives = config.START_LIVES
+        self.distance = 0.0
+        self.step_timer = 0.0
+
+        # Jumping.
+        self.airborne = False
+        self.land_at = 0.0
+        self.jump_velocity = 0.0
+        self.air_channel = None
+
+        # Safety after losing a life.
+        self.safe_until = 0.0
+        self.next_safety_tick = 0.0
+
+        # Feedback bookkeeping.
+        self.turn_progress = 0.0
+        self.speed_changed_at = None
+        self.warned = set()
+        self.next_breath = 0.0
+        self.smoothed_velocity = velocity(1)
+
+        # Stats for the final score.
+        self.obstacles_jumped = 0
+        self.powerups_collected = 0
+
+        # The world.
+        self.things = []
+        self.next_obstacle_at = 15.0
+        self.next_powerup_at = 90.0
+
+        self.speech.say(
+            "Get ready. You are standing still at speed 0. Press W or Up Arrow "
+            "to start moving. Press F1 any time for help.",
+            key="intro",
+            priority=HIGH,
+        )
+
+    # --------------------------------------------------------------
+    # Handy geometry
+    # --------------------------------------------------------------
+
+    @property
+    def forward(self):
+        r = math.radians(self.heading)
+        return math.sin(r), math.cos(r)
+
+    @property
+    def right(self):
+        r = math.radians(self.heading)
+        return math.cos(r), -math.sin(r)
+
+    def relative(self, thing):
+        """
+        Where a thing is compared with you: (ahead, side, distance).
+        ahead is negative when it is behind you; side is positive when
+        it is to your right.
+        """
+
+        dx, dy = thing.x - self.x, thing.y - self.y
+        fx, fy = self.forward
+        rx, ry = self.right
+        return dx * fx + dy * fy, dx * rx + dy * ry, math.hypot(dx, dy)
+
+    @property
+    def hearing_distance(self):
+        d = self.smoothed_velocity * config.HEARING_SECONDS
+        return max(config.MIN_HEARING_DISTANCE, min(config.MAX_HEARING_DISTANCE, d))
+
+    @property
+    def safe(self):
+        return self.time < self.safe_until
+
+    @property
+    def cap(self):
+        return speed_cap(self.energy)
+
+    # --------------------------------------------------------------
+    # Player actions (called by the keyboard loop)
+    # --------------------------------------------------------------
+
+    def change_speed(self, delta, repeat=False):
+        """
+        repeat is True when this comes from holding the key down. A
+        held key that hits a limit stays quiet instead of bonking and
+        talking thirty times a second.
+        """
+
+        if self.over:
+            return
+
+        if delta > 0:
+            if self.speed >= self.cap:
+                if repeat:
+                    return
+                self.sounds.play("speed_blocked")
+                if self.cap < config.MAX_SPEED:
+                    text = f"Too tired to go faster. Top speed {self.cap}."
+                else:
+                    text = "Top speed."
+                self.speech.say(text, key="speed", replace=True, max_age=2.0)
+                self.speed_changed_at = None
+                return
+
+            starting = self.speed == 0
+            self.speed += 1
+            self.sounds.play_speed_change(self.speed, up=True)
+            if starting and not self.airborne:
+                # Your first step happens the moment you set off.
+                self.sounds.play_footstep(self.speed)
+                self.step_timer = 0.0
+        else:
+            if self.speed <= 0:
+                if not repeat:
+                    self.sounds.play("speed_blocked")
+                return
+            self.speed -= 1
+            self.sounds.play_speed_change(self.speed, up=False)
+
+        self.speed_changed_at = self.time
+
+    def jump(self):
+        if self.over or self.airborne or self.speed <= 0:
+            return
+        self.airborne = True
+        self.land_at = self.time + config.JUMP_DURATION
+        self.jump_velocity = velocity(self.speed) * config.JUMP_SPEED_MULTIPLIER
+        self.sounds.play("jump_takeoff")
+        self.air_channel = self.sounds.play("jump_air")
+
+    def speak_energy(self):
+        def text():
+            words = f"Energy {round(self.energy)} percent. "
+            words += "Stopped." if self.speed == 0 else f"Speed {self.speed}."
+            if self.cap < config.MAX_SPEED:
+                words += f" Tired, top speed {self.cap}."
+            return words
+
+        self.speech.say(text, key="energy", priority=HIGH, replace=True)
+
+    def speak_lives(self):
+        self.speech.say(
+            lambda: f"{_plural(self.lives, 'life', 'lives')} left.",
+            key="lives",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def speak_help(self):
+        self.speech.say(HELP_TEXT, key="help", priority=NORMAL, replace=True)
+
+    # --------------------------------------------------------------
+    # The frame update
+    # --------------------------------------------------------------
+
+    def update(self, dt, turn=0):
+        """
+        Advance the game by dt seconds. turn is -1 (turning left),
+        0, or +1 (turning right).
+        """
+
+        if self.over:
+            return
+
+        self.time += dt
+
+        self._announce_speed()
+        self._turn(dt, turn)
+        self._move(dt)
+        if self.over:
+            return
+        self._drain_energy(dt)
+        if self.over:
+            return
+        self._tick_safety()
+        self._spawn()
+        self._despawn()
+        self._ping_things()
+
+    def _announce_speed(self):
+        """
+        Speak the speed once it has settled, so holding W says one
+        number at the end instead of every number on the way.
+        """
+
+        if self.speed_changed_at is None:
+            return
+        if self.time - self.speed_changed_at < config.SPEED_SPEECH_DELAY:
+            return
+        self.speed_changed_at = None
+        if self.speed == 0:
+            text = "Stopped. Press W to move again."
+        else:
+            text = f"Speed {self.speed}."
+        self.speech.say(text, key="speed", replace=True, max_age=3.0)
+
+    def _turn(self, dt, turn):
+        if not turn or self.speed <= 0:
+            return
+        amount = config.TURN_RATE * dt
+        self.heading = (self.heading + turn * amount) % 360.0
+        self.turn_progress += amount
+        if self.turn_progress >= config.TURN_TICK_DEGREES:
+            self.turn_progress -= config.TURN_TICK_DEGREES
+            self.sounds.play("turn_tick", pan=0.6 * turn)
+
+    def _move(self, dt):
+        if self.airborne:
+            speed = self.jump_velocity
+        else:
+            speed = velocity(self.speed)
+
+        # Hearing distance follows your speed smoothly, over about a
+        # second, so the world doesn't lurch when you change speed.
+        target = max(velocity(1), velocity(self.speed))
+        self.smoothed_velocity += (target - self.smoothed_velocity) * min(1.0, dt)
+
+        x0, y0 = self.x, self.y
+        if speed > 0:
+            fx, fy = self.forward
+            self.x += fx * speed * dt
+            self.y += fy * speed * dt
+            self.distance += speed * dt
+
+        self._check_contacts(x0, y0)
+        if self.over:
+            return
+
+        if self.airborne:
+            if self.time >= self.land_at:
+                self.airborne = False
+                self.sounds.stop_channel(self.air_channel)
+                self.air_channel = None
+                self.sounds.play("jump_land")
+                self.step_timer = 0.0
+        elif self.speed > 0:
+            self.step_timer += dt
+            interval = step_interval(self.speed)
+            if self.step_timer >= interval:
+                self.step_timer -= interval
+                self.step_timer = min(self.step_timer, interval)
+                self.sounds.play_footstep(self.speed)
+
+    def _check_contacts(self, x0, y0):
+        for thing in list(self.things):
+            gap = _segment_distance(thing.x, thing.y, x0, y0, self.x, self.y)
+
+            if thing.is_obstacle:
+                if gap > config.OBSTACLE_HIT_RADIUS:
+                    continue
+                if self.airborne:
+                    if not thing.cleared:
+                        thing.cleared = True
+                        self.obstacles_jumped += 1
+                        self.sounds.play("obstacle_cleared")
+                elif not self.safe and not thing.cleared:
+                    self._lose_life("obstacle", thing)
+                    return
+            elif gap <= config.POWERUP_COLLECT_RADIUS:
+                self._collect(thing)
+
+    def _collect(self, thing):
+        self.things.remove(thing)
+        self.powerups_collected += 1
+
+        if thing.kind == "energy":
+            amount = self.rng.randint(*config.ENERGY_RESTORE)
+            before = self.energy
+            self.energy = min(100.0, self.energy + amount)
+            gained = round(self.energy - before)
+            self.sounds.play("energy_collect")
+            self.speech.say(
+                f"Energy plus {gained}. Now {round(self.energy)} percent.",
+                key="powerup",
+                priority=HIGH,
+            )
+            # You may be able to warn about these levels again later.
+            self.warned = {w for w in self.warned if self.energy < w}
+        else:
+            self.lives += 1
+            self.sounds.play("life_collect")
+            self.speech.say(
+                f"Extra life! You have {self.lives} lives.",
+                key="powerup",
+                priority=HIGH,
+            )
+
+    def _drain_energy(self, dt):
+        if self.speed <= 0:
+            return
+
+        self.energy = max(0.0, self.energy - drain_per_second(self.speed) * dt)
+
+        if self.energy <= 0:
+            self._lose_life("energy")
+            return
+
+        for level in config.ENERGY_WARNINGS:
+            if self.energy < level and level not in self.warned:
+                self.warned.add(level)
+                self._warn_energy(level)
+
+        # Tiredness pulls your speed down to the cap.
+        if self.speed > self.cap:
+            self.speed = self.cap
+            self.sounds.play("tired_slowdown")
+
+        if self.energy < config.BREATHING_ENERGY and self.time >= self.next_breath:
+            self.sounds.play("breath", volume=0.8)
+            self.next_breath = self.time + 1.6 + 2.0 * self.energy / 25.0
+
+    def _warn_energy(self, level):
+        if level == config.TIRED_ENERGY:
+            text = (
+                "You're getting tired. Your top speed will drop as your energy "
+                "falls. Look for energy power-ups."
+            )
+        elif level <= 10:
+            self.sounds.play("energy_warning")
+            text = f"Energy {level} percent! Find energy fast or slow down."
+        else:
+            self.sounds.play("energy_warning")
+            text = f"Energy {level} percent."
+        self.speech.say(text, key=f"warn{level}", priority=HIGH, max_age=8.0)
+
+    def _tick_safety(self):
+        if self.safe_until <= 0:
+            return
+        if self.safe:
+            if self.time >= self.next_safety_tick:
+                self.sounds.play("safety_tick")
+                self.next_safety_tick = self.time + 0.5
+        else:
+            self.safe_until = 0.0
+            self.sounds.play("safety_over")
+
+    # --------------------------------------------------------------
+    # Losing lives
+    # --------------------------------------------------------------
+
+    def _lose_life(self, reason, obstacle=None):
+        self.lives -= 1
+
+        if reason == "obstacle":
+            self.sounds.play("obstacle_hit")
+            cause = "You hit an obstacle!"
+        else:
+            self.sounds.play("energy_out")
+            cause = "You ran out of energy!"
+
+        if self.lives <= 0:
+            self._game_over(cause)
+            return
+
+        self.sounds.play("life_lost")
+
+        # Clear the obstacle you hit, and anything right in front of
+        # you, so you aren't knocked straight into the next one.
+        for thing in list(self.things):
+            if not thing.is_obstacle:
+                continue
+            ahead, _, dist = self.relative(thing)
+            if thing is obstacle or (
+                ahead > -2 and dist < config.RECOVERY_CLEAR_DISTANCE
+            ):
+                self.things.remove(thing)
+
+        self.energy = max(self.energy, config.RECOVERY_ENERGY)
+        self.warned = {w for w in self.warned if self.energy < w}
+        self.safe_until = self.time + config.SAFETY_SECONDS
+        self.next_safety_tick = self.time
+
+        self.speech.clear_pending()
+        self.speech.say(
+            f"{cause} You lost a life. "
+            f"{_plural(self.lives, 'life', 'lives')} left. "
+            f"You're safe for {round(config.SAFETY_SECONDS)} seconds.",
+            key="life",
+            priority=URGENT,
+        )
+
+    def _game_over(self, cause):
+        self.over = True
+        self.game_over_reason = cause
+        self.sounds.stop_all()
+        self.sounds.play("obstacle_hit" if "obstacle" in cause else "energy_out")
+        self.sounds.play("game_over")
+
+        seconds = int(self.time)
+        minutes, seconds = divmod(seconds, 60)
+        if minutes:
+            duration = f"{_plural(minutes, 'minute')} and {_plural(seconds, 'second')}"
+        else:
+            duration = _plural(seconds, "second")
+
+        self.speech.stop()
+        self.speech.say(
+            f"{cause} Game over. You ran {_plural(round(self.distance), 'square')} "
+            f"in {duration}, jumped over {_plural(self.obstacles_jumped, 'obstacle')}, "
+            f"and collected {_plural(self.powerups_collected, 'power-up')}. "
+            "Press Enter to return to the main menu.",
+            key="over",
+            priority=URGENT,
+        )
+
+    # --------------------------------------------------------------
+    # The world: spawning, despawning, and sound
+    # --------------------------------------------------------------
+
+    def _place(self, kind, ahead, side):
+        fx, fy = self.forward
+        rx, ry = self.right
+        x = self.x + fx * ahead + rx * side
+        y = self.y + fy * ahead + ry * side
+
+        # Don't stack things on top of each other.
+        for other in self.things:
+            if math.hypot(other.x - x, other.y - y) < 6.0:
+                return None
+
+        thing = Thing(kind, x, y, born=self.time, next_ping=self.time)
+        self.things.append(thing)
+        return thing
+
+    def _difficulty(self):
+        return min(1.0, self.distance / config.FULL_DIFFICULTY_DISTANCE)
+
+    def _spawn(self):
+        if self.speed <= 0 and not self.airborne:
+            return
+
+        v = velocity(max(1, self.speed))
+        # Use your real speed, not the smoothed one, so speeding up fast
+        # never makes things appear too close to react to.
+        reach = max(self.smoothed_velocity, v) * config.HEARING_SECONDS
+        reach = max(
+            config.MIN_HEARING_DISTANCE, min(config.MAX_HEARING_DISTANCE, reach)
+        )
+        spawn_ahead = reach * config.SPAWN_FRACTION
+
+        if self.distance >= self.next_obstacle_at:
+            d = self._difficulty()
+            easy, hard = config.OBSTACLE_GAP_SECONDS, config.HARDEST_GAP_SECONDS
+            low = easy[0] + (hard[0] - easy[0]) * d
+            high = easy[1] + (hard[1] - easy[1]) * d
+            gap = max(config.MIN_OBSTACLE_GAP, v * self.rng.uniform(low, high))
+            self.next_obstacle_at = self.distance + gap
+
+            if self.rng.random() < config.OBSTACLE_IN_PATH_CHANCE:
+                side = self.rng.uniform(-1.0, 1.0)
+            else:
+                side = self.rng.uniform(*config.OBSTACLE_SIDE_OFFSET)
+                side *= self.rng.choice((-1, 1))
+            self._place("obstacle", spawn_ahead, side)
+
+        if self.distance >= self.next_powerup_at:
+            gap = max(
+                config.MIN_POWERUP_GAP,
+                v * self.rng.uniform(*config.POWERUP_GAP_SECONDS),
+            )
+            self.next_powerup_at = self.distance + gap
+
+            life_chance = config.EXTRA_LIFE_CHANCE
+            if self.energy < 40:
+                life_chance /= 2  # you probably need energy more
+            kind = "life" if self.rng.random() < life_chance else "energy"
+
+            if self.rng.random() < config.POWERUP_AHEAD_CHANCE:
+                side = self.rng.uniform(-0.8, 0.8)
+            else:
+                side = self.rng.uniform(*config.POWERUP_SIDE_OFFSET)
+                side *= self.rng.choice((-1, 1))
+            # Power-ups sit a little closer than obstacles, so the two
+            # rarely arrive at the same moment.
+            self._place(kind, spawn_ahead * 0.9, side)
+
+    def _despawn(self):
+        keep = []
+        for thing in self.things:
+            ahead, _, dist = self.relative(thing)
+            if ahead < -config.DESPAWN_BEHIND or dist > config.DESPAWN_DISTANCE:
+                continue
+            keep.append(thing)
+        self.things = keep
+
+    def _ping_things(self):
+        hearing = self.hearing_distance
+
+        for thing in self.things:
+            if self.time < thing.next_ping:
+                continue
+
+            ahead, side, dist = self.relative(thing)
+            if dist > hearing:
+                thing.next_ping = self.time + 0.25
+                continue
+
+            closeness = 1.0 - dist / hearing
+            volume = 0.12 + 0.88 * closeness**1.6
+            fade = min(1.0, (self.time - thing.born) / config.FADE_IN_SECONDS)
+            volume *= 0.2 + 0.8 * fade
+
+            behind = ahead < 0
+            if behind:
+                volume *= config.BEHIND_VOLUME
+
+            # Pan by the angle to the thing: straight ahead is centre,
+            # directly to your side is fully in that ear.
+            pan = side / dist if dist > 0.01 else 0.0
+
+            self.sounds.play_object(thing.kind, pan, volume, behind)
+
+            if thing.is_obstacle:
+                near, far = config.PING_INTERVAL_NEAR, config.PING_INTERVAL_FAR
+            else:
+                near, far = (
+                    config.POWERUP_PING_INTERVAL_NEAR,
+                    config.POWERUP_PING_INTERVAL_FAR,
+                )
+            thing.next_ping = self.time + near + (far - near) * (dist / hearing)
+
+
+# ==================================================================
+# The keyboard loop
+# ==================================================================
+
+_SPEED_KEYS = {
+    pygame.K_w: 1,
+    pygame.K_UP: 1,
+    pygame.K_s: -1,
+    pygame.K_DOWN: -1,
+}
+_LEFT_KEYS = (pygame.K_a, pygame.K_LEFT)
+_RIGHT_KEYS = (pygame.K_d, pygame.K_RIGHT)
+
+
+def run_game(app):
+    """
+    Play one game. Returns MENU to go back to the main menu, or QUIT
+    if the window was closed.
+    """
+
+    game = Game(app.sounds, app.speech)
+    held = None  # (key, delta, next_repeat_time) for W or S being held
+    escape_until = 0.0
+    clock_time = 0.0
+
+    while True:
+        dt = min(app.frame_dt(), 0.1)
+        clock_time += dt
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return QUIT
+
+            if event.type == pygame.KEYUP:
+                if held and event.key == held[0]:
+                    held = None
+                continue
+
+            if event.type != pygame.KEYDOWN:
+                continue
+
+            key = event.key
+
+            if key in (pygame.K_LCTRL, pygame.K_RCTRL):
+                app.speech.stop()
+                continue
+
+            if game.over:
+                if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE):
+                    app.speech.stop()
+                    app.sounds.stop_all()
+                    return MENU
+                continue
+
+            if key == pygame.K_ESCAPE:
+                if clock_time < escape_until:
+                    app.speech.stop()
+                    app.sounds.stop_all()
+                    return MENU
+                escape_until = clock_time + 3.0
+                app.speech.say(
+                    "Press Escape again to quit to the main menu.",
+                    key="escape",
+                    priority=HIGH,
+                    replace=True,
+                )
+            elif key in _SPEED_KEYS:
+                delta = _SPEED_KEYS[key]
+                game.change_speed(delta)
+                held = (key, delta, clock_time + config.SPEED_REPEAT_DELAY)
+            elif key == pygame.K_SPACE:
+                game.jump()
+            elif key == pygame.K_e:
+                game.speak_energy()
+            elif key == pygame.K_l:
+                game.speak_lives()
+            elif key == pygame.K_F1:
+                game.speak_help()
+
+        # Holding W or S repeats the speed change quickly.
+        if held and clock_time >= held[2] and not game.over:
+            game.change_speed(held[1], repeat=True)
+            held = (held[0], held[1], clock_time + config.SPEED_REPEAT_INTERVAL)
+
+        pressed = pygame.key.get_pressed()
+        turn = 0
+        if any(pressed[k] for k in _RIGHT_KEYS):
+            turn += 1
+        if any(pressed[k] for k in _LEFT_KEYS):
+            turn -= 1
+
+        game.update(dt, turn)
+        app.draw_status(game)
+        app.end_frame()
