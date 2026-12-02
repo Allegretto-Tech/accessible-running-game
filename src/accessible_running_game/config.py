@@ -133,3 +133,30 @@ POWERUP_PING_INTERVAL_FAR = 1.5
 BEHIND_VOLUME = 0.45
 # Newly spawned things fade in over this long so they never pop in.
 FADE_IN_SECONDS = 1.0
+
+# Power-up mix. Whatever isn't a life, rocket, or multiplier is energy.
+ROCKET_CHANCE = 0.12
+MULTIPLIER_CHANCE = 0.12
+
+# ------------------------------------------------------------------
+# Multiplier power-up
+# ------------------------------------------------------------------
+
+# Collecting a multiplier makes the next this-many power-ups count
+# double. Grabbing another while one is active steps it up to triple,
+# then quadruple, never more.
+MULTIPLIER_POWERUPS = 10
+MAX_MULTIPLIER = 4
+
+# ------------------------------------------------------------------
+# Rockets
+# ------------------------------------------------------------------
+
+START_ROCKETS = 1
+# A rocket can only be launched mid-jump at this exact speed.
+ROCKET_LAUNCH_SPEED = 30
+ROCKET_DURATION = 20.0
+# Rocket speed is this many times your speed-30 running speed.
+ROCKET_SPEED_MULTIPLIER = 4.0
+# You're told when the rocket has this many seconds left.
+ROCKET_WARNING_SECONDS = 5.0

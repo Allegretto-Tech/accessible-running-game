@@ -294,3 +294,109 @@ def test_sound_bank_builds():
             bank.play_footstep(20)
     finally:
         pygame.quit()
+
+
+def test_format_duration():
+    f = game.format_duration
+    assert f(0) == "0 seconds"
+    assert f(1) == "1 second"
+    assert f(75) == "1 minute and 15 seconds"
+    assert f(120) == "2 minutes"
+    assert f(3600) == "1 hour"
+    assert f(3605) == "1 hour and 5 seconds"
+    assert f(77 * 60 + 14) == "1 hour, 17 minutes, and 14 seconds"
+
+
+def test_t_speaks_time():
+    g = make_game()
+    run(g, 65.5)
+    g.speak_time()
+    for _ in range(5):
+        g.speech.pump()
+    assert "Time 1 minute and 5 seconds." in g.speech.history
+
+
+def test_multiplier_doubles_then_steps_up_and_caps():
+    g = make_game()
+    g.speed = 10
+    g._place("multiplier", 10, 0)
+    run(g, 2.0)
+    assert (g.multiplier, g.multiplier_left) == (2, 10)
+    assert "multiplier_collect" in g.sounds.played
+
+    g._place("life", 10, 0)
+    run(g, 2.0)
+    assert g.lives == 3 and g.multiplier_left == 9
+
+    for expected in (3, 4, 4):
+        g._place("multiplier", 10, 0)
+        run(g, 2.0)
+        assert g.multiplier == expected and g.multiplier_left == 10
+
+    g._place("rocket", 10, 0)
+    run(g, 2.0)
+    assert g.rockets == config.START_ROCKETS + 4
+
+
+def test_multiplier_runs_out():
+    g = make_game()
+    g.multiplier, g.multiplier_left = 2, 1
+    g.speed = 10
+    g._place("life", 10, 0)
+    run(g, 2.0)
+    assert g.lives == 3
+    assert (g.multiplier, g.multiplier_left) == (1, 0)
+    g._place("life", 10, 0)
+    run(g, 2.0)
+    assert g.lives == 4
+
+
+def test_rocket_r_on_ground_only_announces():
+    g = make_game()
+    g.speed = 30
+    g.press_rocket()
+    assert not g.rocketing and g.rockets == 1
+
+
+def test_rocket_needs_speed_thirty():
+    g = make_game()
+    g.speed = 29
+    g.jump()
+    g.press_rocket()
+    assert not g.rocketing and g.rockets == 1
+
+
+def test_rocket_flight():
+    g = make_game()
+    g.speed = 30
+    g.energy = 80
+    g.jump()
+    g.press_rocket()
+    assert g.rocketing and g.rockets == 0
+    assert "rocket_launch" in g.sounds.played
+    start = g.distance
+    g._place("obstacle", 50, 0)
+    run(g, config.ROCKET_DURATION - 0.5)
+    assert g.rocketing and g.airborne and not g.over
+    assert g.energy == 80
+    run(g, 1.0)
+    assert not g.rocketing and not g.airborne
+    flown = g.distance - start
+    expected = game.velocity(30) * config.ROCKET_SPEED_MULTIPLIER * config.ROCKET_DURATION
+    assert flown == pytest.approx(expected, rel=0.03)
+    assert g.speed == 30
+
+
+def test_no_rockets_left():
+    g = make_game()
+    g.rockets = 0
+    g.speed = 30
+    g.jump()
+    g.press_rocket()
+    assert not g.rocketing
+
+
+def test_powerup_mix_includes_new_kinds():
+    g = make_game()
+    kinds = {g._pick_powerup() for _ in range(500)}
+    assert kinds == {"energy", "life", "rocket", "multiplier"}

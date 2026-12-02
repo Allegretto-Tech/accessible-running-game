@@ -70,14 +70,19 @@ class App:
             self.show_text("Game over", f"Distance {round(g.distance)} squares")
             return
         flags = []
-        if g.airborne:
+        if g.rocketing:
+            flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
+        elif g.airborne:
             flags.append("in the air")
+        if g.multiplier_left:
+            flags.append(f"x{g.multiplier} for {g.multiplier_left} more")
         if g.safe:
             flags.append("safe")
         self.show_text(
             f"Speed {g.speed} (top {g.cap})   Energy {round(g.energy)}%   "
-            f"Lives {g.lives}",
-            f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg",
+            f"Lives {g.lives}   Rockets {g.rockets}",
+            f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg   "
+            f"Time {int(g.time) // 60}:{int(g.time) % 60:02d}",
             ", ".join(flags),
         )
 
@@ -271,6 +276,19 @@ def _sound_items(app):
             obj("life", -0.8),
         ),
         (
+            "Rocket power-up",
+            "A smooth upward whoop with a tap at the top. Run into it for one more "
+            "rocket.",
+            obj("rocket", 0.0),
+        ),
+        (
+            "Multiplier power-up",
+            "Three quick dings on the same note. Run into it and your next 10 "
+            "power-ups count double. Grab another while it's running for triple, "
+            "then quadruple.",
+            obj("multiplier", 0.0),
+        ),
+        (
             "Energy collected",
             "You grabbed an energy power-up.",
             lambda: s.play("energy_collect"),
@@ -279,6 +297,27 @@ def _sound_items(app):
             "Extra life collected",
             "You grabbed an extra life.",
             lambda: s.play("life_collect"),
+        ),
+        (
+            "Rocket collected",
+            "You grabbed a rocket.",
+            lambda: s.play("rocket_collect"),
+        ),
+        (
+            "Multiplier collected",
+            "Your next power-ups are boosted.",
+            lambda: s.play("multiplier_collect"),
+        ),
+        (
+            "Rocket launch",
+            "R in the middle of a jump at speed 30. You blast into the sky.",
+            lambda: s.play("rocket_launch"),
+        ),
+        (
+            "Rocket flight",
+            "The engine roars for the whole 20 second flight. It fades and a falling "
+            "whistle plays as you come back down. Press Enter again to stop it early.",
+            _toggle(s, "rocket_engine"),
         ),
         (
             "Getting tired",
@@ -311,6 +350,24 @@ def _sound_items(app):
         ("Safety over", "Obstacles can hurt you again.", lambda: s.play("safety_over")),
         ("Game over", "No lives left.", lambda: s.play("game_over")),
     ]
+
+
+def _toggle(s, name):
+    """
+    For long sounds: Enter starts it, Enter again stops it.
+    """
+
+    playing = {"channel": None}
+
+    def play():
+        channel = playing["channel"]
+        if channel is not None and channel.get_busy():
+            s.stop_channel(channel)
+            playing["channel"] = None
+        else:
+            playing["channel"] = s.play(name)
+
+    return play
 
 
 def _wait(app, seconds):
@@ -354,10 +411,18 @@ HOW_TO_PLAY = (
     "Power-ups make smooth bell sounds. Turn toward them and run into them. "
     "Energy power-ups give back 10 to 20 percent energy, and extra-life power-ups "
     "give you one more life. "
+    "Rocket power-ups give you a rocket, and you start with one. Press R on the "
+    "ground to hear how many you have. To launch one, get to speed 30, press "
+    "Space to jump, then press R while you're in the air. The rocket carries you "
+    "through the sky for 20 seconds at high speed, high above every obstacle, "
+    "without using any energy. It's the quickest way to rack up distance. "
+    "Multiplier power-ups make your next 10 power-ups count double. Grab another "
+    "while it's running and it goes up to triple, then quadruple at most. "
     "Moving uses energy, and sprinting uses it much faster. Below 50 percent you "
     "get tired and your top speed drops. If energy hits 0, or you hit an obstacle, "
     "you lose a life. You start with one life. "
-    "In the game, press E for energy, L for lives, and F1 for help. "
+    "In the game, press E for energy, L for lives, T for time, R for rockets, "
+    "and F1 for help. "
     "Press Escape to go back to the menu."
 )
 

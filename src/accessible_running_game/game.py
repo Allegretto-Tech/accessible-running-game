@@ -112,7 +112,7 @@ def speed_cap(energy):
 
 @dataclass
 class Thing:
-    kind: str  # "obstacle", "energy", or "life"
+    kind: str  # "obstacle", "energy", "life", "rocket", or "multiplier"
     x: float
     y: float
     born: float
@@ -143,16 +143,50 @@ def _plural(n, word, plural=None):
     return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
 
 
+def format_duration(total_seconds):
+    """
+    Speakable time: 4634 seconds becomes "1 hour, 17 minutes, and 14
+    seconds". Parts that are zero are left out, so 3600 is just
+    "1 hour" and 75 is "1 minute and 15 seconds".
+    """
+
+    total = max(0, int(total_seconds))
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+
+    parts = []
+    if hours:
+        parts.append(_plural(hours, "hour"))
+    if minutes:
+        parts.append(_plural(minutes, "minute"))
+    if seconds or not parts:
+        parts.append(_plural(seconds, "second"))
+
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return f"{parts[0]}, {parts[1]}, and {parts[2]}"
+
+
+def _times_word(n):
+    return {2: "double", 3: "triple", 4: "quadruple"}.get(n, f"times {n}")
+
+
 HELP_TEXT = (
     "W or Up Arrow speeds up, S or Down Arrow slows down. Hold them to change "
     "speed quickly. Speed goes from 0, standing still, to 30. "
     "A or Left Arrow and D or Right Arrow turn you while you move. "
     "Space jumps for 2 seconds, clearing anything beneath you. "
-    "E speaks your energy and speed. L speaks your lives. "
+    "E speaks your energy and speed. L speaks your lives. T speaks your time. "
+    "R speaks your rockets. To launch one, get to speed 30, press Space to jump, "
+    "then press R while you're in the air. "
     "Obstacles buzz roughly. If one sounds to your right, turn left, and if it "
     "sounds to your left, turn right, or jump over it. "
     "Power-ups chime like bells. Turn toward them and run into them. "
-    "A high double chime is energy, a low heartbeat chime is an extra life. "
+    "A high double chime is energy, a low heartbeat chime is an extra life, "
+    "a rising whoop is a rocket, and three quick dings are a multiplier, which "
+    "doubles your next 10 power-ups. "
     "Control stops speech. Press Escape twice to return to the main menu."
 )
 
@@ -187,6 +221,19 @@ class Game:
         self.land_at = 0.0
         self.jump_velocity = 0.0
         self.air_channel = None
+
+        # Rockets. A rocket flight is a very long, very fast jump.
+        self.rockets = config.START_ROCKETS
+        self.rocketing = False
+        self.rocket_warned = False
+        self.rocket_channel = None
+        self.rocket_start_distance = 0.0
+        self.rocket_flights = 0
+
+        # The multiplier power-up: power-ups collected while
+        # multiplier_left > 0 count multiplier times over.
+        self.multiplier = 1
+        self.multiplier_left = 0
 
         # Safety after losing a life.
         self.safe_until = 0.0
@@ -325,6 +372,91 @@ class Game:
             replace=True,
         )
 
+    def speak_time(self):
+        self.speech.say(
+            lambda: f"Time {format_duration(self.time)}.",
+            key="time",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def press_rocket(self):
+        """
+        The R key. On the ground it tells you how many rockets you
+        have. Mid-jump at speed 30 it launches one.
+        """
+
+        if self.over:
+            return
+
+        if self.rocketing:
+            left = max(0, math.ceil(self.land_at - self.time))
+            text = f"Rocket flying, {_plural(left, 'second')} left."
+        elif not self.airborne:
+            text = self._rockets_text()
+            if self.rockets:
+                text += (
+                    f" To launch, reach speed {config.ROCKET_LAUNCH_SPEED}, "
+                    "jump, then press R in the air."
+                )
+        elif self.speed < config.ROCKET_LAUNCH_SPEED:
+            text = (
+                f"Rockets only launch at speed {config.ROCKET_LAUNCH_SPEED}. "
+                f"You're at speed {self.speed}."
+            )
+        elif self.rockets <= 0:
+            self.sounds.play("speed_blocked")
+            text = "No rockets left."
+        else:
+            self._launch_rocket()
+            return
+
+        self.speech.say(text, key="rocket", priority=HIGH, replace=True)
+
+    def _rockets_text(self):
+        if self.rockets <= 0:
+            return "No rockets."
+        return f"{_plural(self.rockets, 'rocket')}."
+
+    def _launch_rocket(self):
+        self.rockets -= 1
+        self.rocketing = True
+        self.rocket_warned = False
+        self.rocket_flights += 1
+        self.rocket_start_distance = self.distance
+        self.land_at = self.time + config.ROCKET_DURATION
+        self.jump_velocity = (
+            velocity(config.ROCKET_LAUNCH_SPEED) * config.ROCKET_SPEED_MULTIPLIER
+        )
+
+        # Up in the sky nothing on the ground matters, so the field is
+        # cleared and nothing new appears until you come back down.
+        self.things.clear()
+
+        self.sounds.stop_channel(self.air_channel)
+        self.air_channel = None
+        self.sounds.play("rocket_launch")
+        self.rocket_channel = self.sounds.play("rocket_engine")
+        self.speech.say(
+            f"Rocket launched! {round(config.ROCKET_DURATION)} seconds in the sky. "
+            f"{_plural(self.rockets, 'rocket')} left.",
+            key="rocket",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def _land_rocket(self):
+        self.rocketing = False
+        self.sounds.stop_channel(self.rocket_channel)
+        self.rocket_channel = None
+        flown = round(self.distance - self.rocket_start_distance)
+        self.speech.say(
+            f"Touchdown! The rocket carried you {_plural(flown, 'square')}.",
+            key="rocket",
+            priority=HIGH,
+            replace=True,
+        )
+
     def speak_help(self):
         self.speech.say(HELP_TEXT, key="help", priority=NORMAL, replace=True)
 
@@ -401,12 +533,26 @@ class Game:
             self.y += fy * speed * dt
             self.distance += speed * dt
 
-        self._check_contacts(x0, y0)
-        if self.over:
-            return
+        # Rockets fly far above everything on the ground.
+        if not self.rocketing:
+            self._check_contacts(x0, y0)
+            if self.over:
+                return
+
+        if self.rocketing and not self.rocket_warned:
+            if self.land_at - self.time <= config.ROCKET_WARNING_SECONDS:
+                self.rocket_warned = True
+                self.speech.say(
+                    f"Coming down in {round(config.ROCKET_WARNING_SECONDS)} seconds.",
+                    key="rocket",
+                    priority=HIGH,
+                    replace=True,
+                )
 
         if self.airborne:
             if self.time >= self.land_at:
+                if self.rocketing:
+                    self._land_rocket()
                 self.airborne = False
                 self.sounds.stop_channel(self.air_channel)
                 self.air_channel = None
@@ -442,30 +588,64 @@ class Game:
         self.things.remove(thing)
         self.powerups_collected += 1
 
+        if thing.kind == "multiplier":
+            self._collect_multiplier()
+            return
+
+        # Every other power-up uses up one charge of an active multiplier.
+        times = 1
+        if self.multiplier_left > 0:
+            times = self.multiplier
+            self.multiplier_left -= 1
+        boost = f"{_times_word(times).capitalize()}! " if times > 1 else ""
+
         if thing.kind == "energy":
-            amount = self.rng.randint(*config.ENERGY_RESTORE)
+            amount = self.rng.randint(*config.ENERGY_RESTORE) * times
             before = self.energy
             self.energy = min(100.0, self.energy + amount)
             gained = round(self.energy - before)
             self.sounds.play("energy_collect")
-            self.speech.say(
-                f"Energy plus {gained}. Now {round(self.energy)} percent.",
-                key="powerup",
-                priority=HIGH,
-            )
+            text = f"{boost}Energy plus {gained}. Now {round(self.energy)} percent."
             # You may be able to warn about these levels again later.
             self.warned = {w for w in self.warned if self.energy < w}
+        elif thing.kind == "rocket":
+            self.rockets += times
+            self.sounds.play("rocket_collect")
+            got = "A rocket" if times == 1 else f"{times} rockets"
+            text = f"{boost}{got}! You have {_plural(self.rockets, 'rocket')}."
         else:
-            self.lives += 1
+            self.lives += times
             self.sounds.play("life_collect")
-            self.speech.say(
-                f"Extra life! You have {self.lives} lives.",
-                key="powerup",
-                priority=HIGH,
-            )
+            got = "Extra life" if times == 1 else f"{times} extra lives"
+            text = f"{boost}{got}! You have {_plural(self.lives, 'life', 'lives')}."
+
+        if times > 1:
+            if self.multiplier_left > 0:
+                text += f" {self.multiplier_left} boosted left."
+            else:
+                self.multiplier = 1
+                text += " Multiplier used up."
+
+        self.speech.say(text, key="powerup", priority=HIGH)
+
+    def _collect_multiplier(self):
+        # A second multiplier while one is running steps it up.
+        if self.multiplier_left > 0:
+            self.multiplier = min(config.MAX_MULTIPLIER, self.multiplier + 1)
+        else:
+            self.multiplier = 2
+        self.multiplier_left = config.MULTIPLIER_POWERUPS
+        self.sounds.play("multiplier_collect")
+        self.speech.say(
+            f"Multiplier! Your next {config.MULTIPLIER_POWERUPS} power-ups count "
+            f"{_times_word(self.multiplier)}.",
+            key="powerup",
+            priority=HIGH,
+        )
 
     def _drain_energy(self, dt):
-        if self.speed <= 0:
+        # The rocket does the work, so flying costs no energy.
+        if self.speed <= 0 or self.rocketing:
             return
 
         self.energy = max(0.0, self.energy - drain_per_second(self.speed) * dt)
@@ -565,12 +745,7 @@ class Game:
         self.sounds.play("obstacle_hit" if "obstacle" in cause else "energy_out")
         self.sounds.play("game_over")
 
-        seconds = int(self.time)
-        minutes, seconds = divmod(seconds, 60)
-        if minutes:
-            duration = f"{_plural(minutes, 'minute')} and {_plural(seconds, 'second')}"
-        else:
-            duration = _plural(seconds, "second")
+        duration = format_duration(self.time)
 
         self.speech.stop()
         self.speech.say(
@@ -605,7 +780,7 @@ class Game:
         return min(1.0, self.distance / config.FULL_DIFFICULTY_DISTANCE)
 
     def _spawn(self):
-        if self.speed <= 0 and not self.airborne:
+        if (self.speed <= 0 and not self.airborne) or self.rocketing:
             return
 
         v = velocity(max(1, self.speed))
@@ -639,10 +814,7 @@ class Game:
             )
             self.next_powerup_at = self.distance + gap
 
-            life_chance = config.EXTRA_LIFE_CHANCE
-            if self.energy < 40:
-                life_chance /= 2  # you probably need energy more
-            kind = "life" if self.rng.random() < life_chance else "energy"
+            kind = self._pick_powerup()
 
             if self.rng.random() < config.POWERUP_AHEAD_CHANCE:
                 side = self.rng.uniform(-0.8, 0.8)
@@ -652,6 +824,23 @@ class Game:
             # Power-ups sit a little closer than obstacles, so the two
             # rarely arrive at the same moment.
             self._place(kind, spawn_ahead * 0.9, side)
+
+    def _pick_powerup(self):
+        chances = [
+            ("life", config.EXTRA_LIFE_CHANCE),
+            ("rocket", config.ROCKET_CHANCE),
+            ("multiplier", config.MULTIPLIER_CHANCE),
+        ]
+        if self.energy < 40:
+            # You probably need energy more.
+            chances = [(kind, chance / 2) for kind, chance in chances]
+
+        roll = self.rng.random()
+        for kind, chance in chances:
+            if roll < chance:
+                return kind
+            roll -= chance
+        return "energy"
 
     def _despawn(self):
         keep = []
@@ -775,6 +964,10 @@ def run_game(app):
                 game.speak_energy()
             elif key == pygame.K_l:
                 game.speak_lives()
+            elif key == pygame.K_t:
+                game.speak_time()
+            elif key == pygame.K_r:
+                game.press_rocket()
             elif key == pygame.K_F1:
                 game.speak_help()
 

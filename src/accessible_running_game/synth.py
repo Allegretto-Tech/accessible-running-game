@@ -258,6 +258,34 @@ def life_ping():
     return _finish(wave, 0.45)
 
 
+def rocket_ping():
+    """
+    The rocket power-up: a smooth upward "whoop", a pure tone gliding
+    up more than an octave, with a soft bell tap at the top. It sounds
+    like something taking off.
+    """
+
+    total = 0.4
+    t = _time(0.22)
+    whoop = _sweep(500, 1400, t, curve=0.7) * _env(t, 6, 0.01) * _swell(t) ** 0.3
+    tap = _bell(1568.0, 0.18, 16, 0.2)  # G6
+    wave = _at(whoop, 0.0, total) + _at(tap, 0.19, total) * 0.7
+    return _finish(wave, 0.42)
+
+
+def multiplier_ping():
+    """
+    The multiplier power-up: three quick, identical bell dings, like
+    counting "one, two, three". Same pitch every time, so it never
+    gets mixed up with the leaping energy chime.
+    """
+
+    total = 0.38
+    ding = _bell(1174.7, 0.14, 20, 0.3)  # D6
+    wave = sum(_at(ding, i * 0.09, total) for i in range(3))
+    return _finish(wave, 0.4)
+
+
 # ==================================================================
 # Power-up collected
 # ==================================================================
@@ -288,6 +316,39 @@ def life_collect():
     chord = sum(_bell(f, 0.9, 3.5, 0.18) for f in (523.3, 659.3, 784.0, 1046.5))
     wave = _at(pickup, 0.0, total) * 0.8 + _at(chord, 0.12, total)
     return _finish(wave, 0.65)
+
+
+def rocket_collect():
+    """
+    Grabbing a rocket: a long rising whoosh of air with a bright tone
+    climbing inside it, ending on a high chime.
+    """
+
+    total = 0.9
+    t = _time(0.6)
+    tone = _sweep(300, 1800, t, curve=0.8) * _swell(t)
+    air = _filter(_noise(0.6, 701), "bandpass", (800, 5000)) * _swell(t)
+    chime = _bell(2093.0, 0.4, 7, 0.25)  # C7
+    wave = (
+        _at(tone, 0.0, total) * 0.5
+        + _at(air, 0.0, total) * 0.35
+        + _at(chime, 0.5, total) * 0.8
+    )
+    return _finish(wave, 0.6)
+
+
+def multiplier_collect():
+    """
+    Grabbing a multiplier: the same note struck twice, then an octave
+    higher twice, like something doubling.
+    """
+
+    notes = (587.3, 587.3, 1174.7, 1174.7)  # D5 D5 D6 D6
+    total = 0.7
+    wave = np.zeros(len(_time(total)))
+    for i, f in enumerate(notes):
+        wave += _at(_bell(f, 0.3, 9, 0.3), i * 0.1, total)
+    return _finish(wave, 0.6)
 
 
 # ==================================================================
@@ -596,3 +657,52 @@ def menu_back():
         _menu_blip(660.0, 0.12, 25), 0.06, total
     )
     return _finish(wave, 0.4)
+
+
+
+# ==================================================================
+# Rockets
+# ==================================================================
+
+
+def rocket_launch():
+    """
+    Ignition: a crackling burst, then a deep roar sweeping upward as
+    you blast off.
+    """
+
+    total = 1.6
+    t = _time(0.25)
+    crackle = _filter(_noise(0.25, 801), "highpass", 2000) * _env(t, 12, 0.001)
+    t = _time(1.5)
+    roar = _filter(_noise(1.5, 802), "lowpass", 900) * _swell(t)
+    rise = _sweep(80, 600, t, curve=0.8) * _swell(t)
+    wave = (
+        _at(crackle, 0.0, total) * 0.6
+        + _at(roar, 0.05, total)
+        + _at(rise, 0.05, total) * 0.35
+    )
+    return _finish(wave, 0.7)
+
+
+def rocket_engine():
+    """
+    The engine for the whole flight: a steady rumbling roar with a
+    slow throb. In the last few seconds it fades and a falling
+    whistle plays, so you can hear yourself coming back down.
+    """
+
+    duration = config.ROCKET_DURATION
+    t = _time(duration)
+    rumble = _filter(_noise(duration, 811), "lowpass", 260)
+    hiss = _filter(_noise(duration, 812), "bandpass", (1200, 4000))
+    throb = 0.8 + 0.2 * np.sin(2 * np.pi * 3.0 * t)
+    fade_in = np.clip(t / 0.8, 0, 1)
+    fade_out = np.clip((duration - t) / 4.0, 0.25, 1)
+    engine = (rumble * 0.8 + hiss * 0.12) * throb * fade_in * fade_out
+
+    fall = 3.5
+    tf = _time(fall)
+    whistle = _sweep(1500, 350, tf) * np.clip(tf / 0.3, 0, 1) * 0.12
+    wave = engine + _at(whistle, duration - fall, duration)
+    return _finish(wave, 0.3)

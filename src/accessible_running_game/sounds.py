@@ -66,8 +66,14 @@ class SoundBank:
             "obstacle": synth.obstacle_ping,
             "energy": synth.energy_ping,
             "life": synth.life_ping,
+            "rocket": synth.rocket_ping,
+            "multiplier": synth.multiplier_ping,
             "energy_collect": synth.energy_collect,
             "life_collect": synth.life_collect,
+            "rocket_collect": synth.rocket_collect,
+            "multiplier_collect": synth.multiplier_collect,
+            "rocket_launch": synth.rocket_launch,
+            "rocket_engine": synth.rocket_engine,
             "jump_takeoff": synth.jump_takeoff,
             "jump_air": synth.jump_air,
             "jump_land": synth.jump_land,
@@ -93,7 +99,7 @@ class SoundBank:
         waves = {name: recipe() for name, recipe in recipes.items()}
 
         # Things behind you are heard through a muffled copy.
-        for name in ("obstacle", "energy", "life"):
+        for name in ("obstacle", "energy", "life", "rocket", "multiplier"):
             waves[name + "_behind"] = synth.muffle(waves[name])
 
         for v in range(FOOTSTEP_VARIANTS):
@@ -175,7 +181,7 @@ class SoundBank:
 
     def play_object(self, kind, pan, volume, behind):
         """
-        kind is "obstacle", "energy", or "life".
+        kind is "obstacle", "energy", "life", "rocket", or "multiplier".
         """
 
         name = kind + ("_behind" if behind else "")

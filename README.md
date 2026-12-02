@@ -14,7 +14,7 @@ Learn game sounds is the best place to start. Every sound in the game is listed 
 
 ## Controls
 
-W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
+W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
 
 ## Speed
 
@@ -39,6 +39,14 @@ Below 50 percent you get tired, and your top speed drops gradually as your energ
 ## Power-ups
 
 Power-ups make smooth bell sounds, the opposite of the rough obstacle buzz. They can be off to your left, off to your right, or straight ahead. Turn toward them and run into them. Energy power-ups sound like two bright chimes leaping upward and give back 10 to 20 percent energy, never above 100. Extra-life power-ups sound like a warm, low heartbeat chime and give you one more life. Each one plays its own confirmation sound and tells you what you got.
+
+Rocket power-ups sound like a smooth upward whoop with a little tap at the top, and give you one more rocket. Multiplier power-ups sound like three quick dings on the same note. After you grab a multiplier, your next 10 power-ups count double: energy restores twice as much, an extra life gives two lives, and a rocket gives two rockets. Grab another multiplier while one is running and it steps up to triple, then quadruple, which is the most it can go. Each new multiplier also resets the count back to 10. The voice tells you how many boosted power-ups are left, and says when the multiplier is used up.
+
+## Rockets
+
+You start with one rocket. Press R while you're on the ground to hear how many you have. To launch one, get to speed 30, press Space to jump, then press R while you're still in the air. If you're not at speed 30, or not jumping, R just tells you what you need.
+
+A rocket carries you through the sky for 20 seconds at four times your top running speed, which covers roughly 2,700 squares. Up there you're far above everything, so nothing can hit you, the field is cleared, nothing new appears, and you use no energy. You hear an ignition roar, then the engine for the whole flight. With 5 seconds left the voice says you're coming down, the engine fades, and a falling whistle plays. When you land you hear how far the rocket carried you, and you keep running at your chosen speed. It's the quickest way to rack up distance when you're going for a big run.
 
 ## Lives
 
