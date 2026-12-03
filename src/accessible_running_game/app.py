@@ -1,21 +1,29 @@
 """
 The application shell: the window, sound, speech, and menus.
 
-Main menu items: Start running, How to play, Learn game sounds, and
-Exit. Up and Down arrows move (wrapping at the ends), Home and End
-jump to the first and last item, Enter chooses, Escape goes back (or
-exits from the main menu), and Control stops speech.
+Main menu items: Start running, How to play, Learn game sounds, Speech
+options, and Exit. Up and Down arrows move (wrapping at the ends), Home
+and End jump to the first and last item, Enter chooses, Escape goes
+back (or exits from the main menu), and Control stops speech. On a
+setting, like speech rate, Left and Right arrows change it.
 
 The window draws a small text readout of the game for any sighted
 helper sitting nearby, but nothing in it is needed to play.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pygame
 
 from . import game, sounds
-from .speech import HIGH, Speech
+from .speech import (
+    HIGH,
+    PITCH_RANGE,
+    RATE_RANGE,
+    VOLUME_RANGE,
+    Speech,
+    SpeechSettings,
+)
 
 FPS = 60
 QUIT = "quit"
@@ -27,6 +35,9 @@ class MenuItem:
     value: object = None
     description: str = ""
     action: object = None  # if set, run it and stay in the menu
+    # If set, Left and Right arrows call adjust(-1 or 1), which updates
+    # the label, and the new label is spoken.
+    adjust: object = None
 
     def spoken(self, index, count):
         text = f"{self.label}, {index + 1} of {count}."
@@ -46,7 +57,7 @@ class App:
         self.font = pygame.font.Font(None, 30)
         self._lines = []
 
-        self.speech = Speech()
+        self.speech = Speech(settings=SpeechSettings.load())
         self.speech.say("Loading sounds.", key="loading")
         self.speech.pump()
         self.sounds = sounds.SoundBank()
@@ -145,11 +156,22 @@ class App:
                     index = 0 if key == pygame.K_HOME else count - 1
                     self.sounds.play("menu_move")
                     announce()
+                elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
+                    item = items[index]
+                    if item.adjust is None:
+                        continue
+                    step = -1 if key in (pygame.K_LEFT, pygame.K_a) else 1
+                    changed = item.adjust(step)
+                    # A blocked thud means it's already at the end.
+                    self.sounds.play("menu_move" if changed else "speed_blocked")
+                    self.speech.say(item.label, interrupt=True)
                 elif key == pygame.K_F1:
                     announce(f"{title}. Use up and down arrows, then Enter. ")
                 elif key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
                     item = items[index]
-                    if item.action is not None:
+                    if item.adjust is not None and item.action is None:
+                        announce()
+                    elif item.action is not None:
                         item.action()
                     else:
                         self.sounds.play("menu_select")
@@ -271,7 +293,8 @@ def _sound_items(app):
         ),
         (
             "Extra life power-up",
-            "A warm, low heartbeat chime. Run into it for one more life.",
+            "A warm, low heartbeat chime. Run into it for one more life. With 10 "
+            "lives already, you get energy instead.",
             obj("life", 0.0),
         ),
         (
@@ -477,6 +500,115 @@ def run_sound_tutorial(app):
 
 
 # ==================================================================
+# Speech options
+# ==================================================================
+
+SPEECH_SAMPLE = "This is how the game will sound. Speed 12. Energy 80 percent."
+
+
+def _step_number(value, limits, step):
+    """
+    Move a number one step within (lowest, highest, step). Returns the
+    new value, or None if it's already at that end.
+    """
+
+    low, high, size = limits
+    new = max(low, min(high, value + step * size))
+    return None if new == value else new
+
+
+def run_speech_options(app):
+    """
+    Voice, rate, pitch, and volume. Left and Right arrows change the
+    one you're on, the change is heard right away, and it's saved to
+    the settings file straight away so the game remembers it.
+    """
+
+    speech = app.speech
+    voices = speech.voices()
+    hint = "Left and right arrows change it."
+
+    def voice_name():
+        wanted = speech.settings.voice
+        for voice_id, name in voices:
+            if voice_id == wanted:
+                return name
+        return "System default"
+
+    def labels():
+        st = speech.settings
+        voice_item.label = f"Voice: {voice_name()}"
+        rate_item.label = f"Rate: {st.rate} words per minute"
+        pitch_item.label = f"Pitch: {st.pitch} percent"
+        volume_item.label = f"Volume: {st.volume} percent"
+
+    def change(**fields):
+        settings = replace(speech.settings, **fields)
+        speech.apply(settings)
+        speech.settings.save()
+        labels()
+
+    def adjust_voice(step):
+        if not voices:
+            return False
+        # Position -1 stands for "System default", just before the list.
+        ids = [voice_id for voice_id, _ in voices]
+        here = ids.index(speech.settings.voice) if speech.settings.voice in ids else -1
+        new = (here + 1 + step) % (len(ids) + 1) - 1
+        change(voice=None if new < 0 else ids[new])
+        return True
+
+    def adjuster(name, limits):
+        def adjust(step):
+            new = _step_number(getattr(speech.settings, name), limits, step)
+            if new is None:
+                return False
+            change(**{name: new})
+            return True
+
+        return adjust
+
+    def reset():
+        change(**vars(SpeechSettings()))
+        speech.say("Speech options reset to the defaults.", interrupt=True)
+
+    if voices:
+        voice_hint = f"{hint} There are {len(voices)} voices."
+    else:
+        voice_hint = "No voices found, so this can't be changed."
+    voice_item = MenuItem("", description=voice_hint, adjust=adjust_voice)
+    rate_item = MenuItem("", description=hint, adjust=adjuster("rate", RATE_RANGE))
+    pitch_item = MenuItem("", description=hint, adjust=adjuster("pitch", PITCH_RANGE))
+    volume_item = MenuItem(
+        "", description=hint, adjust=adjuster("volume", VOLUME_RANGE)
+    )
+    labels()
+
+    items = [
+        voice_item,
+        rate_item,
+        pitch_item,
+        volume_item,
+        MenuItem(
+            "Test speech",
+            description="Press Enter to hear a sample.",
+            action=lambda: speech.say(SPEECH_SAMPLE, interrupt=True),
+        ),
+        MenuItem(
+            "Reset to defaults",
+            description="Press Enter to go back to the normal voice settings.",
+            action=reset,
+        ),
+        MenuItem("Back", "back"),
+    ]
+    return app.run_menu(
+        "Speech options",
+        items,
+        intro="Changes are saved automatically. Escape goes back.",
+    )
+
+
+# ==================================================================
 # Main menu
 # ==================================================================
 
@@ -493,7 +625,8 @@ HOW_TO_PLAY = (
     "nothing can hit you while you're up there. "
     "Power-ups make smooth bell sounds. Turn toward them and run into them. "
     "Energy power-ups give back 10 to 20 percent energy, and extra-life power-ups "
-    "give you one more life. "
+    "give you one more life. You can hold up to 10 lives. Once you're full, "
+    "extra lives turn into energy instead. "
     "Rocket power-ups give you a rocket, and you start with one. Press R on the "
     "ground to hear how many you have. To launch one, get to speed 30, press "
     "Space to jump, then press R while you're in the air. The rocket carries you "
@@ -543,6 +676,7 @@ def _main_menu(app):
             action=lambda: app.speech.say(HOW_TO_PLAY, interrupt=True, priority=HIGH),
         ),
         MenuItem("Learn game sounds", "sounds"),
+        MenuItem("Speech options", "speech"),
         MenuItem("Exit", "exit"),
     ]
     index = 0
@@ -568,4 +702,7 @@ def _main_menu(app):
             app.sounds.play("menu_back")
         elif choice == "sounds":
             if run_sound_tutorial(app) == QUIT:
+                return
+        elif choice == "speech":
+            if run_speech_options(app) == QUIT:
                 return

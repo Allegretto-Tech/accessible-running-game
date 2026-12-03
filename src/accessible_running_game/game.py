@@ -1167,24 +1167,16 @@ class Game:
         boost = f"{_times_word(times).capitalize()}! " if times > 1 else ""
 
         if thing.kind == "energy":
-            amount = self.rng.randint(*config.ENERGY_RESTORE) * times
-            before = self.energy
-            self.energy = min(100.0, self.energy + amount)
-            gained = round(self.energy - before)
+            gained = self._gain_energy(times)
             self.sounds.play("energy_collect")
             text = f"{boost}Energy plus {gained}. Now {round(self.energy)} percent."
-            # You may be able to warn about these levels again later.
-            self.warned = {w for w in self.warned if self.energy < w}
         elif thing.kind == "rocket":
             self.rockets += times
             self.sounds.play("rocket_collect")
             got = "A rocket" if times == 1 else f"{times} rockets"
             text = f"{boost}{got}! You have {_plural(self.rockets, 'rocket')}."
         else:
-            self.lives += times
-            self.sounds.play("life_collect")
-            got = "Extra life" if times == 1 else f"{times} extra lives"
-            text = f"{boost}{got}! You have {_plural(self.lives, 'life', 'lives')}."
+            text = boost + self._collect_lives(times)
 
         if times > 1:
             if self.multiplier_left > 0:
@@ -1194,6 +1186,44 @@ class Game:
                 text += " Multiplier used up."
 
         self.speech.say(text, key="powerup", priority=HIGH)
+
+    def _gain_energy(self, portions):
+        """
+        Add one energy power-up's worth of energy per portion, never
+        above 100. Returns how many percent you actually gained.
+        """
+
+        amount = sum(self.rng.randint(*config.ENERGY_RESTORE) for _ in range(portions))
+        before = self.energy
+        self.energy = min(100.0, self.energy + amount)
+        # You may be able to warn about these levels again later.
+        self.warned = {w for w in self.warned if self.energy < w}
+        return round(self.energy - before)
+
+    def _collect_lives(self, count):
+        """
+        Add extra lives up to MAX_LIVES. Any lives that don't fit turn
+        into energy instead, one energy power-up's worth each.
+        """
+
+        added = max(0, min(count, config.MAX_LIVES - self.lives))
+        spare = count - added
+        self.lives += added
+        parts = []
+
+        if added:
+            self.sounds.play("life_collect")
+            got = "Extra life" if added == 1 else f"{added} extra lives"
+            parts.append(f"{got}! You have {_plural(self.lives, 'life', 'lives')}.")
+        if spare:
+            gained = self._gain_energy(spare)
+            if not added:
+                self.sounds.play("energy_collect")
+            parts.append(
+                f"Lives full at {config.MAX_LIVES}, so you get energy instead. "
+                f"Energy plus {gained}. Now {round(self.energy)} percent."
+            )
+        return " ".join(parts)
 
     def _collect_multiplier(self):
         # A second multiplier while one is running steps it up.

@@ -76,6 +76,8 @@ BREATHING_ENERGY = 25.0
 # ------------------------------------------------------------------
 
 START_LIVES = 1
+# The most lives you can hold. Extra lives past this turn into energy.
+MAX_LIVES = 10
 SAFETY_SECONDS = 3.0
 # After any lost life, energy is raised to at least this much.
 RECOVERY_ENERGY = 60.0

@@ -7,7 +7,7 @@ import pytest
 
 from accessible_running_game import config, game
 from accessible_running_game.game import Game, Thing
-from accessible_running_game.speech import Speech
+from accessible_running_game.speech import Speech, SpeechSettings
 
 DT = 1 / 60
 
@@ -204,6 +204,59 @@ def test_collect_extra_life():
     g._place("life", 10, -2.0)
     run(g, 2.0)
     assert g.lives == 2
+
+
+def test_extra_life_past_max_lives_gives_energy():
+    g = make_game()
+    g.lives = config.MAX_LIVES
+    g.energy = 40.0
+    g.speed = 10
+    g._place("life", 10, -2.0)
+    run(g, 2.0)
+    assert g.lives == config.MAX_LIVES
+    assert g.energy > 40.0 - 5  # gained energy, minus a little running drain
+    assert "energy_collect" in g.sounds.played
+    assert "life_collect" not in g.sounds.played
+    assert any("energy instead" in text for text in g.speech.history)
+
+
+def test_multiplied_lives_fill_up_then_spill_into_energy():
+    g = make_game()
+    g.lives = config.MAX_LIVES - 1
+    g.energy = 30.0
+    g.multiplier, g.multiplier_left = 3, 5
+    text = g._collect_lives(3)
+    assert g.lives == config.MAX_LIVES
+    assert g.energy > 30.0
+    assert "Extra life" in text and "energy instead" in text
+
+
+def test_speech_settings_round_trip(tmp_path):
+    path = tmp_path / "nested" / "speech.json"
+    settings = SpeechSettings(voice="some.voice", rate=260, pitch=120, volume=70)
+    assert settings.save(path)
+    assert SpeechSettings.load(path) == settings
+
+
+def test_speech_settings_survive_bad_files(tmp_path):
+    missing = tmp_path / "missing.json"
+    assert SpeechSettings.load(missing) == SpeechSettings()
+
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json")
+    assert SpeechSettings.load(broken) == SpeechSettings()
+
+    odd = tmp_path / "odd.json"
+    odd.write_text('{"rate": 9999, "pitch": "high", "volume": 0, "extra": 1}')
+    loaded = SpeechSettings.load(odd)
+    assert loaded.rate == 500 and loaded.pitch == 100 and loaded.volume == 10
+
+
+def test_disabled_speech_keeps_settings():
+    s = Speech(enabled=False, settings=SpeechSettings(rate=300))
+    assert s.settings.rate == 300 and s.voices() == []
+    s.apply(SpeechSettings(volume=50))
+    assert s.settings.volume == 50
 
 
 def test_energy_out_loses_life():

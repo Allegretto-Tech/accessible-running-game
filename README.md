@@ -8,7 +8,7 @@ An audio-only endless running game for blind and visually impaired players. Ther
 uv run accessible-running-game
 ```
 
-The game opens on a main menu with Start running, How to play, Learn game sounds, and Exit. Use the up and down arrows (or W and S) to move, Enter to choose, and Escape to go back. Home and End jump to the first and last item. Control stops speech anywhere.
+The game opens on a main menu with Start running, How to play, Learn game sounds, Speech options, and Exit. Use the up and down arrows (or W and S) to move, Enter to choose, and Escape to go back. Home and End jump to the first and last item. Control stops speech anywhere.
 
 Learn game sounds is the best place to start. Every sound in the game is listed there with what it means, and pressing Enter plays it exactly as you will hear it in the game.
 
@@ -38,7 +38,7 @@ Below 50 percent you get tired, and your top speed drops gradually as your energ
 
 ## Power-ups
 
-Power-ups make smooth bell sounds, the opposite of the rough obstacle buzz. They can be off to your left, off to your right, or straight ahead. Turn toward them and run into them. Energy power-ups sound like two bright chimes leaping upward and give back 10 to 20 percent energy, never above 100. Extra-life power-ups sound like a warm, low heartbeat chime and give you one more life. Each one plays its own confirmation sound and tells you what you got.
+Power-ups make smooth bell sounds, the opposite of the rough obstacle buzz. They can be off to your left, off to your right, or straight ahead. Turn toward them and run into them. Energy power-ups sound like two bright chimes leaping upward and give back 10 to 20 percent energy, never above 100. Extra-life power-ups sound like a warm, low heartbeat chime and give you one more life. You can hold up to 10 lives. Once you're full, an extra-life power-up gives you energy instead, the same amount an energy power-up would. Each one plays its own confirmation sound and tells you what you got.
 
 Rocket power-ups sound like a smooth upward whoop with a little tap at the top, and give you one more rocket. Multiplier power-ups sound like three quick dings on the same note. After you grab a multiplier, your next 10 power-ups count double: energy restores twice as much, an extra life gives two lives, and a rocket gives two rockets. Grab another multiplier while one is running and it steps up to triple, then quadruple, which is the most it can go. Each new multiplier also resets the count back to 10. The voice tells you how many boosted power-ups are left, and says when the multiplier is used up.
 
@@ -74,7 +74,7 @@ It's a great way to hear how the game plays before you try it, or just to sit ba
 
 ## Lives
 
-You start with one life. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear the level you reached, how far you ran, how long you lasted, how many obstacles and walls you jumped, how many platforms you climbed, and how many power-ups you collected.
+You start with one life and can hold up to 10. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear the level you reached, how far you ran, how long you lasted, how many obstacles and walls you jumped, how many platforms you climbed, and how many power-ups you collected.
 
 ## How the sounds are made
 
@@ -83,6 +83,12 @@ Every sound is generated from mathematics when the game starts, in `src/accessib
 ## Speech
 
 Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite queue in `speech.py`. Only one sentence is given to the voice at a time, so nothing gets cut off mid-word. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. Urgent news, like losing a life, jumps ahead of the line. And news that has gone stale, like a speed that already changed again, is dropped.
+
+## Speech options
+
+Speech options on the main menu lets you pick the voice, rate, pitch, and volume. Arrow up and down to a setting, then use Left and Right arrows (or A and D) to change it. Each change is spoken in the new voice right away, and a dull thud means you're already at the end of the range. Voice lists every voice installed on your computer, with its language, plus System default. Rate goes from 80 to 500 words per minute, pitch from 50 to 150 percent of the voice's normal pitch, and volume from 10 to 100 percent. Test speech plays a sample sentence, and Reset to defaults puts everything back.
+
+Your choices are saved as you make them, to `~/.accessible-running-game/speech.json`, and loaded every time the game starts. Set the `ACCESSIBLE_RUNNING_GAME_SETTINGS` environment variable to use a different file. If the file is missing or broken, the game just uses the defaults. pyttsx3 can't change pitch on macOS by itself, so the game sets it on the Mac's speech synthesizer directly.
 
 ## Tuning and tests
 

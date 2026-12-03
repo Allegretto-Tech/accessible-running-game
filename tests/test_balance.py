@@ -164,15 +164,6 @@ def test_world_stays_small_in_long_games(long_games):
         assert stats["max_things"] < 40, _label(stats)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known balance problem: extra lives (18% of power-ups) stacked with "
-        "multipliers let lives pile up into the dozens. When the economy is "
-        "fixed this test will pass, strict=True will then fail the run, and "
-        "that's your cue to delete this marker."
-    ),
-)
 def test_lives_stay_scarce(long_games):
     worst = max(long_games, key=lambda s: s["max_lives"])
     assert worst["max_lives"] <= MAX_REASONABLE_LIVES, (
