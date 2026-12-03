@@ -20,6 +20,18 @@ import pygame
 from . import config, synth
 
 FOOTSTEP_VARIANTS = 4
+# Everything in the world that pings, and so needs a muffled copy for
+# when it's behind (or below) you.
+OBJECT_KINDS = (
+    "obstacle",
+    "energy",
+    "life",
+    "rocket",
+    "multiplier",
+    "wall",
+    "platform",
+    "field",
+)
 
 
 def init_mixer():
@@ -74,6 +86,18 @@ class SoundBank:
             "multiplier_collect": synth.multiplier_collect,
             "rocket_launch": synth.rocket_launch,
             "rocket_engine": synth.rocket_engine,
+            "rocket_descent": synth.rocket_descent,
+            "rocket_boost": synth.rocket_boost,
+            "level_up": synth.level_up,
+            "wall": synth.wall_ping,
+            "platform": synth.platform_ping,
+            "field": synth.field_ping,
+            "jump_cue": synth.jump_cue,
+            "platform_land": synth.platform_land,
+            "platform_step": synth.platform_step,
+            "platform_edge": synth.platform_edge,
+            "platform_drop": synth.platform_drop,
+            "platform_fall": synth.platform_fall,
             "jump_takeoff": synth.jump_takeoff,
             "jump_air": synth.jump_air,
             "jump_land": synth.jump_land,
@@ -101,7 +125,7 @@ class SoundBank:
         waves = {name: recipe() for name, recipe in recipes.items()}
 
         # Things behind you are heard through a muffled copy.
-        for name in ("obstacle", "energy", "life", "rocket", "multiplier"):
+        for name in OBJECT_KINDS:
             waves[name + "_behind"] = synth.muffle(waves[name])
 
         for v in range(FOOTSTEP_VARIANTS):
@@ -119,9 +143,10 @@ class SoundBank:
     # General
     # --------------------------------------------------------------
 
-    def play(self, name, pan=0.0, volume=1.0):
+    def play(self, name, pan=0.0, volume=1.0, loops=0):
         """
-        Play a sound once. Returns the pygame Channel it is playing on
+        Play a sound once, or loop it until stopped with loops=-1.
+        Returns the pygame Channel it is playing on
         (so its panning can be updated), or None.
         """
 
@@ -130,7 +155,7 @@ class SoundBank:
             return None
 
         try:
-            channel = sound.play()
+            channel = sound.play(loops=loops)
         except Exception:
             return None
 
@@ -183,7 +208,7 @@ class SoundBank:
 
     def play_object(self, kind, pan, volume, behind):
         """
-        kind is "obstacle", "energy", "life", "rocket", or "multiplier".
+        kind is one of OBJECT_KINDS.
         """
 
         name = kind + ("_behind" if behind else "")

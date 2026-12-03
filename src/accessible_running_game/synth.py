@@ -727,24 +727,232 @@ def rocket_launch():
     return _finish(wave, 0.7)
 
 
+def _loopable(make, length, overlap=0.4):
+    """
+    Make a sound that loops without a click: build a little extra, then
+    crossfade that extra tail back into the start.
+    """
+
+    wave = make(length + overlap)
+    n, k = len(_time(length)), len(_time(overlap))
+    out = wave[:n].copy()
+    ramp = np.linspace(0.0, 1.0, k)
+    out[:k] = out[:k] * ramp + wave[n : n + k] * (1.0 - ramp)
+    return out
+
+
+def _engine_noise(duration, seed):
+    t = _time(duration)
+    rumble = _filter(_noise(duration, seed), "lowpass", 260)
+    hiss = _filter(_noise(duration, seed + 1), "bandpass", (1200, 4000))
+    throb = 0.8 + 0.2 * np.sin(2 * np.pi * 3.0 * t)
+    return (rumble * 0.8 + hiss * 0.12) * throb
+
+
 def rocket_engine():
     """
-    The engine for the whole flight: a steady rumbling roar with a
-    slow throb. In the last few seconds it fades and a falling
+    The engine, looped for the whole flight: a steady rumbling roar
+    with a slow throb. It loops seamlessly, so boosts can keep it
+    going for as long as you fly.
+    """
+
+    wave = _loopable(lambda d: _engine_noise(d, 811), 6.0)
+    return _finish(wave, 0.3)
+
+
+def rocket_descent():
+    """
+    The last few seconds of a flight: the engine fades and a falling
     whistle plays, so you can hear yourself coming back down.
     """
 
-    duration = config.ROCKET_DURATION
+    duration = config.ROCKET_WARNING_SECONDS
     t = _time(duration)
-    rumble = _filter(_noise(duration, 811), "lowpass", 260)
-    hiss = _filter(_noise(duration, 812), "bandpass", (1200, 4000))
-    throb = 0.8 + 0.2 * np.sin(2 * np.pi * 3.0 * t)
-    fade_in = np.clip(t / 0.8, 0, 1)
     fade_out = np.clip((duration - t) / 4.0, 0.25, 1)
-    engine = (rumble * 0.8 + hiss * 0.12) * throb * fade_in * fade_out
+    engine = _engine_noise(duration, 811) * fade_out
 
-    fall = 3.5
+    fall = min(3.5, duration)
     tf = _time(fall)
     whistle = _sweep(1500, 350, tf) * np.clip(tf / 0.3, 0, 1) * 0.12
     wave = engine + _at(whistle, duration - fall, duration)
     return _finish(wave, 0.3)
+
+
+def rocket_boost():
+    """
+    Space mid-flight: a surging whoosh that sweeps up fast, with a
+    bright crackle on top, like hitting the afterburner.
+    """
+
+    total = 0.9
+    t = _time(0.8)
+    surge = _filter(_noise(0.8, 821), "bandpass", (300, 2500)) * _swell(t)
+    rise = _sweep(250, 1400, t, curve=0.6) * _swell(t)
+    t = _time(0.2)
+    crackle = _filter(_noise(0.2, 822), "highpass", 3000) * _env(t, 15, 0.001)
+    wave = (
+        _at(surge, 0.0, total)
+        + _at(rise, 0.0, total) * 0.4
+        + _at(crackle, 0.0, total) * 0.5
+    )
+    return _finish(wave, 0.6)
+
+
+# ==================================================================
+# Levels, walls, and platforms
+# ==================================================================
+
+
+def level_up():
+    """
+    A new level: a quick sparkly bell arpeggio climbing four notes.
+    """
+
+    total = 1.0
+    wave = sum(
+        _at(_bell(f, 0.5, 7, 0.3), i * 0.09, total)
+        for i, f in enumerate((523.3, 659.3, 784.0, 1046.5))
+    )
+    return _finish(wave, 0.45)
+
+
+def wall_ping():
+    """
+    A wall: a deep, wide foghorn hum. Much lower and smoother than the
+    obstacle buzz, because a wall is big. You can't steer around it,
+    so wait for the jump beep.
+    """
+
+    duration = 0.4
+    t = _time(duration)
+    tone = (
+        signal.square(2 * np.pi * 82.4 * t) * 0.5
+        + np.sin(2 * np.pi * 123.5 * t)
+        + 0.6 * np.sin(2 * np.pi * 164.8 * t)
+    )
+    tone = _filter(tone, "lowpass", 900)
+    shape = np.clip(t / 0.03, 0, 1) * np.clip((duration - t) / 0.12, 0, 1)
+    return _finish(tone * shape, 0.55)
+
+
+def platform_ping():
+    """
+    The edge of a platform: two hollow wooden knocks, like rapping on
+    a stage. Aim for it and jump on the beep.
+    """
+
+    total = 0.3
+
+    def knock(seed):
+        t = _time(0.12)
+        body = (np.sin(2 * np.pi * 420 * t) + 0.6 * np.sin(2 * np.pi * 655 * t)) * _env(
+            t, 40
+        )
+        tap = _filter(_noise(0.12, seed), "bandpass", (600, 2500)) * _env(t, 80)
+        return body + tap * 0.4
+
+    wave = _at(knock(901), 0.0, total) + _at(knock(902), 0.13, total) * 0.8
+    return _finish(wave, 0.5)
+
+
+def field_ping():
+    """
+    The big group of obstacles under a platform: a crowd of buzzes at
+    different pitches all at once, like a swarm. Stay up on the
+    platform and it stays below you.
+    """
+
+    total = 0.45
+    wave = np.zeros(len(_time(total)))
+    rng = np.random.default_rng(910)
+    for i, freq in enumerate((131, 147, 175, 196, 233, 262)):
+        length = 0.12
+        t = _time(length)
+        saw = signal.sawtooth(2 * np.pi * freq * t)
+        flutter = 1.0 - 0.5 * (0.5 + 0.5 * np.sin(2 * np.pi * (30 + 4 * i) * t))
+        shape = np.clip(t / 0.006, 0, 1) * np.clip((length - t) / 0.03, 0, 1)
+        wave += _at(saw * flutter * shape, rng.uniform(0, total - length), total)
+    return _finish(_filter(wave, "lowpass", 1800), 0.5)
+
+
+def jump_cue():
+    """
+    Jump now! A quick, bright double beep leaping up, played once when
+    a wall or platform comes into jumping range.
+    """
+
+    total = 0.22
+
+    def pip(freq):
+        t = _time(0.08)
+        tone = np.sin(2 * np.pi * freq * t) + 0.3 * np.sin(2 * np.pi * 2 * freq * t)
+        return tone * _env(t, 25, 0.003)
+
+    wave = _at(pip(1174.7), 0.0, total) + _at(pip(1760.0), 0.1, total)
+    return _finish(wave, 0.45)
+
+
+def platform_land():
+    """
+    Landing on a platform: a hollow wooden boom instead of gravel.
+    """
+
+    total = 0.4
+    t = _time(0.35)
+    boom = (np.sin(2 * np.pi * 150 * t) + 0.7 * np.sin(2 * np.pi * 330 * t)) * _env(
+        t, 12
+    )
+    t = _time(0.1)
+    tap = _filter(_noise(0.1, 920), "bandpass", (500, 2500)) * _env(t, 50)
+    wave = _at(boom, 0.0, total) + _at(tap, 0.0, total) * 0.5
+    return _finish(wave, 0.7)
+
+
+def platform_step():
+    """
+    Layered under your footsteps while you're up on a platform, so
+    your feet sound hollow and woody.
+    """
+
+    t = _time(0.15)
+    tone = (np.sin(2 * np.pi * 260 * t) + 0.5 * np.sin(2 * np.pi * 410 * t)) * _env(
+        t, 30
+    )
+    return _finish(tone, 0.35)
+
+
+def platform_edge():
+    """
+    A dry wooden creak: you're near the edge of the platform. It plays
+    in the ear of the edge you're drifting toward, so turn away from it.
+    """
+
+    t = _time(0.09)
+    creak = _filter(_noise(0.09, 930), "bandpass", (900, 1600)) * _env(t, 30, 0.01)
+    creak += 0.5 * np.sin(2 * np.pi * 1250 * t) * _env(t, 40)
+    return _finish(creak, 0.4)
+
+
+def platform_drop():
+    """
+    Hopping down off the far end of a platform, safe and sound: a
+    little downward slide and a soft landing.
+    """
+
+    total = 0.45
+    t = _time(0.2)
+    slide = _sweep(700, 300, t) * _env(t, 10, 0.004)
+    t = _time(0.18)
+    thud = _sweep(120, 45, t, curve=2.0) * _env(t, 22)
+    wave = _at(slide, 0.0, total) * 0.4 + _at(thud, 0.22, total)
+    return _finish(wave, 0.6)
+
+
+def platform_fall():
+    """
+    Slipping off the side of a platform: a quick falling whistle.
+    """
+
+    t = _time(0.6)
+    whistle = _sweep(1100, 200, t, curve=0.8) * np.clip((0.6 - t) / 0.1, 0, 1)
+    return _finish(whistle, 0.45)

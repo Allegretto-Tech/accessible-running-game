@@ -14,7 +14,7 @@ Learn game sounds is the best place to start. Every sound in the game is listed 
 
 ## Controls
 
-W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). C turns computer autopilot on or off (see Autopilot below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
+W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps, or boosts your rocket while you're flying. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). C turns computer autopilot on or off (see Autopilot below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
 
 ## Speed
 
@@ -48,15 +48,33 @@ You start with one rocket. Press R while you're on the ground to hear how many y
 
 A rocket carries you through the sky for 20 seconds at four times your top running speed, which covers roughly 2,700 squares. Up there you're far above everything, so nothing can hit you, the field is cleared, nothing new appears, and you use no energy. You hear an ignition roar, then the engine for the whole flight. With 5 seconds left the voice says you're coming down, the engine fades, and a falling whistle plays. When you land you hear how far the rocket carried you, and you keep running at your chosen speed. It's the quickest way to rack up distance when you're going for a big run.
 
+While you're flying, press Space for a boost. Each boost plays a surging whoosh and adds 20 more seconds in the sky, and the voice tells you how long you have left. One flight can last up to 2 minutes in all, so that's up to five boosts; after that Space just tells you you're at full power. Boosts are free and don't use a rocket. If you boost during the last 5 seconds, while the engine is winding down, it roars right back up.
+
+## Levels and difficulty
+
+The game starts gentle: at first you'll only ever hear one obstacle in front of you at a time. The longer you play, the harder it gets. Obstacles come closer together, more of them sit right in your path, and more of them can be in earshot at once, up to five. Every 2 minutes a sparkly climbing chime plays and the voice announces your new level, so you can hear yourself making progress. Obstacles stop getting denser at 30 minutes, but the levels keep counting for bragging rights, and game over tells you the level you reached.
+
+How hard it gets also depends on how fast you're going. At speed 30 you get the full challenge, but at a slow walk the game only ever gets about half as tough, so slow speeds always stay playable. Walls and platforms also leave a clear stretch of ground before and after them, sized to your speed, so you always have time to get ready.
+
+## Walls
+
+From 10 minutes on, some obstacles are walls. A wall sounds like a deep, low foghorn hum, much lower and smoother than the obstacle buzz. It runs across your path and is far too wide to walk around, so you have to jump it. Listen for the jump beep: a quick double beep leaping upward that plays the moment a wall comes into jumping range. Press Space on the beep and you'll sail over with room to spare. Run into a wall on foot and you lose a life.
+
+## Platforms
+
+From 20 minutes on, you'll meet platforms. A platform is a raised walkway sitting over a big swarm of obstacles, which sounds like a crowd of buzzes all at once, and the swarm spreads far wider than the platform, so you can't walk around it. The front edge of the platform knocks like a wooden stage, two hollow knocks at a time. Turn toward the knocks so you're lined up with the middle, then jump on the double beep. You land with a hollow wooden boom, and while you're up top your footsteps sound woody and the swarm buzzes muffled, below you.
+
+Stay in the middle. If you drift near an edge, a dry wooden creak plays in the ear of that edge, so turn the other way. Step off a side and you fall into the swarm with a falling whistle. Keep running and you hop down off the far end with a little slide and a soft landing, safely past the swarm. There's always a power-up waiting on top, as a reward for the climb. Running into the front of the platform on foot, or into the swarm, costs a life.
+
 ## Autopilot
 
-Press C during a game to turn on computer autopilot. The computer takes over steering: it turns you around obstacles and toward power-ups, and if an obstacle ever ends up too close to steer around, it jumps over it. You keep full control of your speed with W and S, so you decide how fast the demo runs, and the computer won't move you at all while you're stopped. You can still launch rockets yourself, and holding A or D nudges you by hand without turning autopilot off. Press C again to take back the wheel. Three machine beeps climbing up mean autopilot is on, and the same beeps climbing down mean it's off.
+Press C during a game to turn on computer autopilot. The computer takes over steering: it turns you around obstacles and toward power-ups, and if an obstacle ever ends up too close to steer around, it jumps over it. It also jumps walls on the beep, and lines up with platforms, jumps on, and stays in the middle. You keep full control of your speed with W and S, so you decide how fast the demo runs, and the computer won't move you at all while you're stopped. You can still launch rockets yourself, and holding A or D nudges you by hand without turning autopilot off. Press C again to take back the wheel. Three machine beeps climbing up mean autopilot is on, and the same beeps climbing down mean it's off.
 
 It's a great way to hear how the game plays before you try it, or just to sit back and listen to the computer run. Under the hood, every frame it imagines straight lines fanning out in front of you, from sharp left to sharp right, scores each one (obstacles on a line cost points, power-ups on it earn points, turning sharply costs a little), and turns toward the best one. Its settings live in the Autopilot section of `config.py`.
 
 ## Lives
 
-You start with one life. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear how far you ran, how long you lasted, how many obstacles you jumped, and how many power-ups you collected.
+You start with one life. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear the level you reached, how far you ran, how long you lasted, how many obstacles and walls you jumped, how many platforms you climbed, and how many power-ups you collected.
 
 ## How the sounds are made
 

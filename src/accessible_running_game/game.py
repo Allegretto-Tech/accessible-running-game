@@ -110,19 +110,64 @@ def speed_cap(energy):
 # ==================================================================
 
 
+POWERUP_KINDS = ("energy", "life", "rocket", "multiplier")
+# Big things laid out along a line instead of sitting at one point.
+STRUCTURE_KINDS = ("wall", "platform", "field")
+
+
 @dataclass
 class Thing:
-    kind: str  # "obstacle", "energy", "life", "rocket", or "multiplier"
+    """
+    Something in the world. Most things sit at one point (x, y).
+
+    Walls, platforms, and obstacle fields are structures: (x, y) is
+    their anchor point, and extra holds their own little map:
+    "f" is the direction you were running when it appeared and "r" is
+    to its right, both as (x, y) unit vectors. A wall runs along "r"
+    for "half" squares either side of its anchor. A platform and its
+    field start at the anchor and run "length" squares along "f",
+    "half" squares to either side.
+    """
+
+    kind: str  # "obstacle", a power-up kind, or a structure kind
     x: float
     y: float
     born: float
     next_ping: float = 0.0
-    cleared: bool = False  # jumped over (obstacles only)
+    cleared: bool = False  # jumped over (obstacles and walls)
     extra: dict = field(default_factory=dict)
 
     @property
     def is_obstacle(self):
         return self.kind == "obstacle"
+
+    @property
+    def is_powerup(self):
+        return self.kind in POWERUP_KINDS
+
+    @property
+    def is_structure(self):
+        return self.kind in STRUCTURE_KINDS
+
+    def local(self, x, y):
+        """
+        A point in this structure's own map: (along, across). along is
+        how far past the anchor it is in the direction "f"; across is
+        how far to the right of the middle line it is.
+        """
+
+        fx, fy = self.extra["f"]
+        rx, ry = self.extra["r"]
+        dx, dy = x - self.x, y - self.y
+        return dx * fx + dy * fy, dx * rx + dy * ry
+
+    def world(self, along, across):
+        fx, fy = self.extra["f"]
+        rx, ry = self.extra["r"]
+        return (
+            self.x + fx * along + rx * across,
+            self.y + fy * along + ry * across,
+        )
 
 
 def _segment_distance(px, py, ax, ay, bx, by):
@@ -180,7 +225,13 @@ HELP_TEXT = (
     "Space jumps for 2 seconds, clearing anything beneath you. "
     "E speaks your energy and speed. L speaks your lives. T speaks your time. "
     "R speaks your rockets. To launch one, get to speed 30, press Space to jump, "
-    "then press R while you're in the air. "
+    "then press R while you're in the air. While you fly, press Space for a boost "
+    "of 20 more seconds, up to 2 minutes in all. "
+    "The game gets harder the longer you play, with a new level every 2 minutes. "
+    "From 10 minutes on, a deep hum is a wall too wide to walk around. "
+    "From 20 minutes on, hollow knocks are a platform over a swarm of obstacles. "
+    "Jump up onto it, stay in the middle, and run off the far end. "
+    "For walls and platforms, a quick double beep means jump now. "
     "Obstacles buzz roughly. If one sounds to your right, turn left, and if it "
     "sounds to your left, turn right, or jump over it. "
     "Power-ups chime like bells. Turn toward them and run into them. "
@@ -230,7 +281,9 @@ class Game:
         self.rocket_warned = False
         self.rocket_channel = None
         self.rocket_start_distance = 0.0
+        self.rocket_launched_at = 0.0
         self.rocket_flights = 0
+        self.rocket_boosts = 0
 
         # The multiplier power-up: power-ups collected while
         # multiplier_left > 0 count multiplier times over.
@@ -255,12 +308,34 @@ class Game:
 
         # Stats for the final score.
         self.obstacles_jumped = 0
+        self.walls_jumped = 0
+        self.platforms_climbed = 0
+        self.walls_met = 0
+        self.platforms_met = 0
         self.powerups_collected = 0
+
+        # Difficulty grows with time played. Walls and platforms unlock
+        # at set times; levels are announced so you can hear it grow.
+        self.level = 1
+        self.walls_on = False
+        self.platforms_on = False
+
+        # The platform you're standing on top of, if any.
+        self.on_platform = None
+        self.next_edge_creak = 0.0
 
         # The world.
         self.things = []
         self.next_obstacle_at = 15.0
         self.next_powerup_at = 90.0
+        # Walls and platforms come on their own timers. When one is due
+        # it waits for a clear stretch, so it never lands right on top
+        # of another obstacle.
+        self.next_wall_at = 0.0
+        self.next_platform_at = 0.0
+        self.wall_due = False
+        self.platform_due = False
+        self.last_obstacle_spawn = 0.0
 
         self.speech.say(
             "Get ready. You are standing still at speed 0. Press W or Up Arrow "
@@ -290,10 +365,30 @@ class Game:
         it is to your right.
         """
 
-        dx, dy = thing.x - self.x, thing.y - self.y
+        return self.relative_point(*self.nearest_point(thing))
+
+    def relative_point(self, x, y):
+        dx, dy = x - self.x, y - self.y
         fx, fy = self.forward
         rx, ry = self.right
         return dx * fx + dy * fy, dx * rx + dy * ry, math.hypot(dx, dy)
+
+    def nearest_point(self, thing):
+        """
+        The spot on a thing that's closest to you, which is where you
+        hear it from. For a wall that's the nearest bit of the wall.
+        Before you reach a platform, that's the nearest bit of its
+        front edge.
+        """
+
+        if not thing.is_structure:
+            return thing.x, thing.y
+        along, across = thing.local(self.x, self.y)
+        half = thing.extra["half"]
+        across = max(-half, min(half, across))
+        # Walls are a line; platforms and swarms cover an area.
+        along = max(0.0, min(thing.extra.get("length", 0.0), along))
+        return thing.world(along, across)
 
     @property
     def hearing_distance(self):
@@ -353,8 +448,15 @@ class Game:
         self.speed_changed_at = self.time
 
     def jump(self):
-        if self.over or self.airborne or self.speed <= 0:
+        if self.over:
             return
+        if self.rocketing:
+            self._boost_rocket()
+            return
+        if self.airborne or self.speed <= 0:
+            return
+        # Jumping off a platform: where you land decides where you are.
+        self.on_platform = None
         self.airborne = True
         self.land_at = self.time + config.JUMP_DURATION
         self.jump_velocity = velocity(self.speed) * config.JUMP_SPEED_MULTIPLIER
@@ -431,6 +533,7 @@ class Game:
         self.rocket_warned = False
         self.rocket_flights += 1
         self.rocket_start_distance = self.distance
+        self.rocket_launched_at = self.time
         self.land_at = self.time + config.ROCKET_DURATION
         self.jump_velocity = (
             velocity(config.ROCKET_LAUNCH_SPEED) * config.ROCKET_SPEED_MULTIPLIER
@@ -439,18 +542,56 @@ class Game:
         # Up in the sky nothing on the ground matters, so the field is
         # cleared and nothing new appears until you come back down.
         self.things.clear()
+        self.on_platform = None
 
         self.sounds.stop_channel(self.air_channel)
         self.air_channel = None
         self.sounds.play("rocket_launch")
-        self.rocket_channel = self.sounds.play("rocket_engine")
+        self.rocket_channel = self.sounds.play("rocket_engine", loops=-1)
         self.speech.say(
             f"Rocket launched! {round(config.ROCKET_DURATION)} seconds in the sky. "
+            "Press Space to boost. "
             f"{_plural(self.rockets, 'rocket')} left.",
             key="rocket",
             priority=HIGH,
             replace=True,
         )
+
+    def _boost_rocket(self):
+        """
+        Space while flying: 20 more seconds in the sky, up to two
+        minutes for the whole flight. Pure fun.
+        """
+
+        longest = self.rocket_launched_at + config.ROCKET_MAX_FLIGHT_SECONDS
+        room = longest - self.land_at
+        if room < 0.5:
+            self.sounds.play("speed_blocked")
+            left = max(0, math.ceil(self.land_at - self.time))
+            self.speech.say(
+                "Full power already! A flight lasts 2 minutes at most. "
+                f"{format_duration(left)} left.",
+                key="rocket",
+                priority=HIGH,
+                replace=True,
+            )
+            return
+
+        self.land_at += min(config.ROCKET_BOOST_SECONDS, room)
+        self.rocket_boosts += 1
+        self.sounds.play("rocket_boost")
+
+        # If the engine had started winding down, fire it back up.
+        if self.rocket_warned:
+            self.rocket_warned = False
+            self.sounds.stop_channel(self.rocket_channel)
+            self.rocket_channel = self.sounds.play("rocket_engine", loops=-1)
+
+        left = max(0, math.ceil(self.land_at - self.time))
+        text = f"Boost! {format_duration(left)} left."
+        if longest - self.land_at < 0.5:
+            text += " That's full power."
+        self.speech.say(text, key="rocket", priority=HIGH, replace=True)
 
     def _land_rocket(self):
         self.rocketing = False
@@ -512,6 +653,8 @@ class Game:
         lookahead = max(self.hearing_distance, 1.0)
         seen = []
         for thing in self.things:
+            if thing.is_structure:
+                continue
             ahead, side, dist = self.relative(thing)
             if ahead <= 0 or dist > lookahead:
                 continue
@@ -530,19 +673,47 @@ class Game:
                 if abs(angle) <= span:
                     candidates.append(angle)
 
+        # A platform ahead pulls it toward the platform's middle line.
+        lineup = self._platform_lineup_angle()
+        if lineup is not None and abs(lineup) <= span:
+            candidates.append(lineup)
+
         best_angle, best_score = 0.0, -math.inf
         for angle in candidates:
             score = self._autopilot_score(angle, seen, lookahead)
+            if lineup is not None:
+                score -= 1.5 * abs(angle - lineup)
             if score > best_score:
                 best_angle, best_score = angle, score
 
         self.autopilot_heading = (self.heading + best_angle) % 360.0
 
         self._autopilot_jump(seen)
+        # Walls and platforms: jump on the beep, just like you would.
+        if not self.airborne and self._structures_in_jump_range():
+            self.jump()
 
         if abs(best_angle) < config.AUTOPILOT_DEADBAND:
             return 0
         return 1 if best_angle > 0 else -1
+
+    def _platform_lineup_angle(self):
+        """
+        If a platform is coming up (or you're on one), the turn in
+        degrees that points you at a spot on its middle line a little
+        way ahead. None if there's no platform to line up with.
+        """
+
+        for thing in self.things:
+            if thing.kind != "platform":
+                continue
+            along, across = thing.local(self.x, self.y)
+            if along > thing.extra["length"]:
+                continue
+            target = thing.world(max(along, 0.0) + 25.0, 0.0)
+            ahead, side, _ = self.relative_point(*target)
+            return math.degrees(math.atan2(side, ahead))
+        return None
 
     def _autopilot_score(self, angle, seen, lookahead):
         r = math.radians(angle)
@@ -605,6 +776,7 @@ class Game:
             return
 
         self.time += dt
+        self._check_level()
 
         # On autopilot the computer steers, but holding A or D still
         # nudges you yourself.
@@ -620,9 +792,136 @@ class Game:
         if self.over:
             return
         self._tick_safety()
+        self._cue_jumps()
         self._spawn()
         self._despawn()
         self._ping_things()
+
+    # --------------------------------------------------------------
+    # Levels and difficulty
+    # --------------------------------------------------------------
+
+    def _check_level(self):
+        """
+        Announce each new level, and unlock walls and platforms when
+        their time comes.
+        """
+
+        level = 1 + int(self.time // config.LEVEL_SECONDS)
+        news = []
+        if level > self.level:
+            self.level = level
+            news.append(f"Level {level}!")
+        if not self.walls_on and self.time >= config.WALLS_START_SECONDS:
+            self.walls_on = True
+            self.next_wall_at = self.distance
+            news.append(
+                "Walls! From now on you'll meet walls too wide to walk around. "
+                "They hum low and deep. When you hear the quick double beep, jump."
+            )
+        if not self.platforms_on and self.time >= config.PLATFORMS_START_SECONDS:
+            self.platforms_on = True
+            self.next_platform_at = self.distance
+            news.append(
+                "Platforms! Listen for hollow knocks in front of a buzzing swarm of "
+                "obstacles. Line up with the knocks, jump on the double beep to land "
+                "on the platform, stay in the middle away from the creaking edges, "
+                "and run off the far end."
+            )
+        if not news:
+            return
+        if len(news) == 1 and level == self.level and news[0].startswith("Level"):
+            news.append(self._level_flavor())
+        self.sounds.play("level_up")
+        self.speech.say(" ".join(news), key="level", priority=HIGH, replace=True)
+
+    def _level_flavor(self):
+        if self._time_ramp() >= 1.0:
+            return "You're at full difficulty. Keep it going!"
+        return self.rng.choice(
+            (
+                "More obstacles ahead.",
+                "Things are speeding up.",
+                "Obstacles are getting closer together.",
+                "Stay sharp.",
+            )
+        )
+
+    def _time_ramp(self):
+        return min(1.0, self.time / config.FULL_DIFFICULTY_SECONDS)
+
+    def _difficulty(self):
+        """
+        0 is the gentle start, 1 is as hard as the game gets. It grows
+        with time played, and is scaled down when you move slowly, so
+        even a slow walk always stays playable.
+        """
+
+        slow = config.SLOW_SPEED_DIFFICULTY
+        speed_scale = slow + (1.0 - slow) * _fraction(max(1, self.speed))
+        return self._time_ramp() * speed_scale
+
+    def jump_length(self, level=None):
+        """
+        How many squares one jump covers at a speed level.
+        """
+
+        level = self.speed if level is None else level
+        return velocity(level) * config.JUMP_SPEED_MULTIPLIER * config.JUMP_DURATION
+
+    def _structures_in_jump_range(self):
+        """
+        Walls and platform edges you'd clear if you jumped right now.
+        """
+
+        if self.speed <= 0:
+            return []
+        reach = self.jump_length() * config.JUMP_CUE_FRACTION
+        fx, fy = self.forward
+        found = []
+        for thing in self.things:
+            if thing.kind not in ("wall", "platform") or thing.cleared:
+                continue
+            if self.on_platform is thing:
+                continue
+            along, across = thing.local(self.x, self.y)
+            # How squarely you're running at it (1 is head on).
+            tfx, tfy = thing.extra["f"]
+            facing = fx * tfx + fy * tfy
+            if along > 0:
+                facing = -facing  # coming at it from the far side
+            if facing < 0.3:
+                continue
+            limit = thing.extra["half"]
+            if thing.kind == "platform":
+                if along > 0:
+                    continue
+                limit = config.FIELD_HALF_WIDTH
+            if abs(across) > limit:
+                continue
+            distance = abs(along) / facing
+            if 0 < distance <= reach:
+                found.append(thing)
+        return found
+
+    def _cue_jumps(self):
+        """
+        The double beep: played once when a wall or platform comes into
+        jumping range, so you know exactly when to press Space.
+        """
+
+        if self.airborne or self.rocketing:
+            return
+        in_range = self._structures_in_jump_range()
+        for thing in self.things:
+            if thing.kind not in ("wall", "platform"):
+                continue
+            now = thing in in_range
+            if now and not thing.extra.get("cued"):
+                _, side, dist = self.relative(thing)
+                pan = side / dist if dist > 0.01 else 0.0
+                self.sounds.play("jump_cue", pan=pan)
+            thing.extra["cued"] = now
 
     def _announce_speed(self):
         """
@@ -678,6 +977,8 @@ class Game:
         if self.rocketing and not self.rocket_warned:
             if self.land_at - self.time <= config.ROCKET_WARNING_SECONDS:
                 self.rocket_warned = True
+                self.sounds.stop_channel(self.rocket_channel)
+                self.rocket_channel = self.sounds.play("rocket_descent")
                 self.speech.say(
                     f"Coming down in {round(config.ROCKET_WARNING_SECONDS)} seconds.",
                     key="rocket",
@@ -692,8 +993,12 @@ class Game:
                 self.airborne = False
                 self.sounds.stop_channel(self.air_channel)
                 self.air_channel = None
-                self.sounds.play("jump_land")
                 self.step_timer = 0.0
+                platform = self._platform_below()
+                if platform is not None:
+                    self._mount(platform)
+                else:
+                    self.sounds.play("jump_land")
         elif self.speed > 0:
             self.step_timer += dt
             interval = step_interval(self.speed)
@@ -701,9 +1006,82 @@ class Game:
                 self.step_timer -= interval
                 self.step_timer = min(self.step_timer, interval)
                 self.sounds.play_footstep(self.speed)
+                if self.on_platform is not None:
+                    self.sounds.play("platform_step", volume=0.7)
+
+        if not self.rocketing:
+            self._stay_on_platform()
+
+    # --------------------------------------------------------------
+    # Platforms
+    # --------------------------------------------------------------
+
+    def _platform_below(self):
+        """
+        The platform whose top you're over right now, if any.
+        """
+
+        for thing in self.things:
+            if thing.kind != "platform":
+                continue
+            along, across = thing.local(self.x, self.y)
+            if (
+                0 <= along <= thing.extra["length"]
+                and abs(across) <= thing.extra["half"]
+            ):
+                return thing
+        return None
+
+    def _mount(self, platform):
+        self.on_platform = platform
+        self.next_edge_creak = self.time
+        self.sounds.play("platform_land")
+        if not platform.extra.get("climbed"):
+            platform.extra["climbed"] = True
+            self.platforms_climbed += 1
+
+    def _stay_on_platform(self):
+        """
+        While you're up on a platform: hop down at the far end, fall
+        if you wander off a side, and creak when you're near an edge.
+        """
+
+        p = self.on_platform
+        if p is None or self.airborne:
+            return
+        if p not in self.things:
+            self.on_platform = None
+            return
+
+        along, across = p.local(self.x, self.y)
+        half = p.extra["half"]
+
+        if along > p.extra["length"] or along < 0:
+            self.on_platform = None
+            self.sounds.play("platform_drop")
+            return
+
+        if abs(across) > half:
+            self.on_platform = None
+            self.sounds.play("platform_fall")
+            self.speech.say("You fell off the platform!", key="platform", priority=HIGH)
+            return
+
+        if abs(across) > half - config.PLATFORM_EDGE_WARNING:
+            if self.time >= self.next_edge_creak:
+                edge = p.world(along, math.copysign(half, across))
+                _, side, dist = self.relative_point(*edge)
+                pan = side / dist if dist > 0.01 else 0.0
+                self.sounds.play("platform_edge", pan=pan)
+                self.next_edge_creak = self.time + 0.3
 
     def _check_contacts(self, x0, y0):
         for thing in list(self.things):
+            if thing.is_structure:
+                if self._check_structure(thing, x0, y0):
+                    return
+                continue
+
             gap = _segment_distance(thing.x, thing.y, x0, y0, self.x, self.y)
 
             if thing.is_obstacle:
@@ -717,8 +1095,54 @@ class Game:
                 elif not self.safe and not thing.cleared:
                     self._lose_life("obstacle", thing)
                     return
-            elif gap <= config.POWERUP_COLLECT_RADIUS:
+            elif thing.is_powerup and gap <= config.POWERUP_COLLECT_RADIUS:
                 self._collect(thing)
+
+    def _check_structure(self, thing, x0, y0):
+        """
+        Walls, platform edges, and obstacle fields. Returns True if you
+        lost a life (which can change the world under us).
+        """
+
+        before, _ = thing.local(x0, y0)
+        along, across = thing.local(self.x, self.y)
+
+        if thing.kind == "wall":
+            crossed = (before < 0) != (along < 0)
+            if not crossed or abs(across) > thing.extra["half"]:
+                return False
+            if self.airborne:
+                if not thing.cleared:
+                    thing.cleared = True
+                    self.walls_jumped += 1
+                    self.sounds.play("obstacle_cleared")
+                return False
+            if self.safe or thing.cleared:
+                return False
+            self._lose_life("wall", thing)
+            return True
+
+        if self.airborne or self.on_platform is not None:
+            return False
+
+        if thing.kind == "platform":
+            # Running into the front of the platform on foot.
+            if before < 0 <= along and abs(across) <= thing.extra["half"]:
+                if self.safe:
+                    # Still safe from your last crash: you're lifted up.
+                    self._mount(thing)
+                    return False
+                self._lose_life("ledge", thing)
+                return True
+            return False
+
+        # The obstacle field under a platform.
+        if self.safe:
+            return False
+        if 0 <= along <= thing.extra["length"] and abs(across) <= thing.extra["half"]:
+            self._lose_life("field", thing)
+            return True
+        return False
 
     def _collect(self, thing):
         self.things.remove(thing)
@@ -833,32 +1257,44 @@ class Game:
     # Losing lives
     # --------------------------------------------------------------
 
+    _CAUSES = {
+        "obstacle": "You hit an obstacle!",
+        "wall": "You ran into a wall! Walls are too wide to go around, so jump them.",
+        "ledge": "You ran into the side of a platform! Jump up onto it.",
+        "field": "You ran into the swarm of obstacles under the platform!",
+        "energy": "You ran out of energy!",
+    }
+
     def _lose_life(self, reason, obstacle=None):
         self.lives -= 1
-
-        if reason == "obstacle":
-            self.sounds.play("obstacle_hit")
-            cause = "You hit an obstacle!"
-        else:
-            self.sounds.play("energy_out")
-            cause = "You ran out of energy!"
+        crashed = reason != "energy"
+        cause = self._CAUSES[reason]
+        self.sounds.play("obstacle_hit" if crashed else "energy_out")
 
         if self.lives <= 0:
-            self._game_over(cause)
+            self._game_over(cause, crashed)
             return
 
         self.sounds.play("life_lost")
 
-        # Clear the obstacle you hit, and anything right in front of
-        # you, so you aren't knocked straight into the next one.
-        for thing in list(self.things):
-            if not thing.is_obstacle:
+        # Clear what you hit (a platform goes with its field), and any
+        # obstacles or walls right in front of you, so you aren't
+        # knocked straight into the next one.
+        gone = set()
+        if obstacle is not None:
+            gone.add(id(obstacle))
+            partner = obstacle.extra.get("partner")
+            if partner is not None:
+                gone.add(id(partner))
+        for thing in self.things:
+            if thing.kind not in ("obstacle", "wall"):
                 continue
             ahead, _, dist = self.relative(thing)
-            if thing is obstacle or (
-                ahead > -2 and dist < config.RECOVERY_CLEAR_DISTANCE
-            ):
-                self.things.remove(thing)
+            if ahead > -2 and dist < config.RECOVERY_CLEAR_DISTANCE:
+                gone.add(id(thing))
+        self.things = [t for t in self.things if id(t) not in gone]
+        if self.on_platform is not None and id(self.on_platform) in gone:
+            self.on_platform = None
 
         self.energy = max(self.energy, config.RECOVERY_ENERGY)
         self.warned = {w for w in self.warned if self.energy < w}
@@ -874,19 +1310,26 @@ class Game:
             priority=URGENT,
         )
 
-    def _game_over(self, cause):
+    def _game_over(self, cause, crashed):
         self.over = True
         self.game_over_reason = cause
         self.sounds.stop_all()
-        self.sounds.play("obstacle_hit" if "obstacle" in cause else "energy_out")
+        self.sounds.play("obstacle_hit" if crashed else "energy_out")
         self.sounds.play("game_over")
 
         duration = format_duration(self.time)
+        extras = ""
+        if self.walls_jumped:
+            extras += f"jumped {_plural(self.walls_jumped, 'wall')}, "
+        if self.platforms_climbed:
+            extras += f"climbed {_plural(self.platforms_climbed, 'platform')}, "
 
         self.speech.stop()
         self.speech.say(
-            f"{cause} Game over. You ran {_plural(round(self.distance), 'square')} "
+            f"{cause} Game over. You reached level {self.level} and ran "
+            f"{_plural(round(self.distance), 'square')} "
             f"in {duration}, jumped over {_plural(self.obstacles_jumped, 'obstacle')}, "
+            f"{extras}"
             f"and collected {_plural(self.powerups_collected, 'power-up')}. "
             "Press Enter to return to the main menu.",
             key="over",
@@ -912,9 +1355,6 @@ class Game:
         self.things.append(thing)
         return thing
 
-    def _difficulty(self):
-        return min(1.0, self.distance / config.FULL_DIFFICULTY_DISTANCE)
-
     def _spawn(self):
         if (self.speed <= 0 and not self.airborne) or self.rocketing:
             return
@@ -927,21 +1367,22 @@ class Game:
             config.MIN_HEARING_DISTANCE, min(config.MAX_HEARING_DISTANCE, reach)
         )
         spawn_ahead = reach * config.SPAWN_FRACTION
+        d = self._difficulty()
 
-        if self.distance >= self.next_obstacle_at:
-            d = self._difficulty()
-            easy, hard = config.OBSTACLE_GAP_SECONDS, config.HARDEST_GAP_SECONDS
-            low = easy[0] + (hard[0] - easy[0]) * d
-            high = easy[1] + (hard[1] - easy[1]) * d
-            gap = max(config.MIN_OBSTACLE_GAP, v * self.rng.uniform(low, high))
-            self.next_obstacle_at = self.distance + gap
+        # Nothing else appears while a platform section is coming up or
+        # you're on it: the swarm underneath is obstacle enough.
+        if any(t.kind == "platform" for t in self.things):
+            return
 
-            if self.rng.random() < config.OBSTACLE_IN_PATH_CHANCE:
-                side = self.rng.uniform(-1.0, 1.0)
-            else:
-                side = self.rng.uniform(*config.OBSTACLE_SIDE_OFFSET)
-                side *= self.rng.choice((-1, 1))
-            self._place("obstacle", spawn_ahead, side)
+        if self._spawn_special(v, spawn_ahead, d):
+            return
+
+        if (
+            self.distance >= self.next_obstacle_at
+            and not self.wall_due
+            and not self.platform_due
+        ):
+            self._spawn_obstacle(v, spawn_ahead, d)
 
         if self.distance >= self.next_powerup_at:
             gap = max(
@@ -960,6 +1401,139 @@ class Game:
             # Power-ups sit a little closer than obstacles, so the two
             # rarely arrive at the same moment.
             self._place(kind, spawn_ahead * 0.9, side)
+
+    @staticmethod
+    def _lerp_range(easy, hard, d):
+        return (
+            easy[0] + (hard[0] - easy[0]) * d,
+            easy[1] + (hard[1] - easy[1]) * d,
+        )
+
+    def _spawn_obstacle(self, v, spawn_ahead, d):
+        # Early on you only ever hear one obstacle at a time. That
+        # grows with difficulty.
+        low, high = config.OBSTACLES_HEARD
+        if self._obstacles_heard() >= round(low + (high - low) * d):
+            self.next_obstacle_at = self.distance + v * 0.5
+            return
+
+        low, high = self._lerp_range(
+            config.OBSTACLE_GAP_SECONDS, config.HARDEST_GAP_SECONDS, d
+        )
+        gap = max(config.MIN_OBSTACLE_GAP, v * self.rng.uniform(low, high))
+        self.next_obstacle_at = self.distance + gap
+
+        easy, hard = config.OBSTACLE_IN_PATH_CHANCE
+        if self.rng.random() < easy + (hard - easy) * d:
+            side = self.rng.uniform(-1.0, 1.0)
+        else:
+            side = self.rng.uniform(*config.OBSTACLE_SIDE_OFFSET)
+            side *= self.rng.choice((-1, 1))
+        if self._place("obstacle", spawn_ahead, side) is not None:
+            self.last_obstacle_spawn = self.distance
+
+    def _obstacles_heard(self):
+        hearing = self.hearing_distance
+        count = 0
+        for thing in self.things:
+            if thing.kind not in ("obstacle", "wall") or thing.cleared:
+                continue
+            ahead, _, dist = self.relative(thing)
+            if ahead > 0 and dist <= hearing:
+                count += 1
+        return count
+
+    def _clearance(self, v):
+        """
+        Squares of open ground needed either side of a wall or platform:
+        the jump itself, plus time to get ready.
+        """
+
+        jump = v * config.JUMP_SPEED_MULTIPLIER * config.JUMP_DURATION
+        return max(
+            config.SPECIAL_MIN_CLEARANCE, jump + v * config.SPECIAL_REACTION_SECONDS
+        )
+
+    def _spawn_special(self, v, spawn_ahead, d):
+        """
+        Walls and platforms. Returns True if one was placed this frame.
+        """
+
+        if self.platforms_on and self.distance >= self.next_platform_at:
+            self.platform_due = True
+        if self.walls_on and self.distance >= self.next_wall_at:
+            self.wall_due = True
+        if not (self.platform_due or self.wall_due):
+            return False
+
+        # Wait for a clear stretch since the last obstacle.
+        clearance = self._clearance(v)
+        if self.distance - self.last_obstacle_spawn < clearance:
+            return False
+
+        if self.platform_due:
+            self.platform_due = False
+            low, high = self._lerp_range(*config.PLATFORM_GAP_SECONDS, d)
+            self.next_platform_at = self.distance + v * self.rng.uniform(low, high)
+            self._place_platform(v, spawn_ahead)
+        else:
+            self.wall_due = False
+            low, high = self._lerp_range(*config.WALL_GAP_SECONDS, d)
+            self.next_wall_at = self.distance + v * self.rng.uniform(low, high)
+            self._place_wall(spawn_ahead)
+
+        self.last_obstacle_spawn = self.distance
+        self.next_obstacle_at = max(self.next_obstacle_at, self.distance + clearance)
+        # Make sure the other one doesn't follow right behind.
+        self.next_wall_at = max(self.next_wall_at, self.distance + clearance)
+        return True
+
+    def _structure(self, kind, ahead, half, **extra):
+        fx, fy = self.forward
+        x, y = self.x + fx * ahead, self.y + fy * ahead
+        thing = Thing(kind, x, y, born=self.time, next_ping=self.time)
+        thing.extra.update(f=self.forward, r=self.right, half=half, **extra)
+        self.things.append(thing)
+        return thing
+
+    def _place_wall(self, ahead):
+        self._structure("wall", ahead, config.WALL_HALF_LENGTH)
+        self.walls_met += 1
+        if self.walls_met == 1:
+            self.speech.say(
+                "A wall is coming! Wait for the double beep, then jump.",
+                key="structure",
+                priority=HIGH,
+            )
+
+    def _place_platform(self, v, ahead):
+        speed = max(1, self.speed)
+        length = self.jump_length(speed) + v * config.PLATFORM_WALK_SECONDS
+        platform = self._structure(
+            "platform", ahead, config.PLATFORM_HALF_WIDTH, length=length
+        )
+        swarm = self._structure("field", ahead, config.FIELD_HALF_WIDTH, length=length)
+        platform.extra["partner"] = swarm
+        swarm.extra["partner"] = platform
+
+        # A treat waiting up on top, for making the climb.
+        prize = Thing(
+            self._pick_powerup(), *platform.world(length * 0.7, 0.0), born=self.time
+        )
+        prize.next_ping = self.time
+        # On a long, fast platform the prize can start out further
+        # away than things normally last, so it stays until you pass.
+        prize.extra["prize"] = True
+        self.things.append(prize)
+
+        self.platforms_met += 1
+        if self.platforms_met == 1:
+            self.speech.say(
+                "A platform is coming! Line up with the knocking, and jump on the "
+                "double beep.",
+                key="structure",
+                priority=HIGH,
+            )
 
     def _pick_powerup(self):
         chances = [
@@ -982,10 +1556,25 @@ class Game:
         keep = []
         for thing in self.things:
             ahead, _, dist = self.relative(thing)
-            if ahead < -config.DESPAWN_BEHIND or dist > config.DESPAWN_DISTANCE:
+            if dist > config.DESPAWN_DISTANCE and not thing.extra.get("prize"):
+                continue
+            if thing.is_structure:
+                # Gone once you're well past its far side.
+                along, _ = thing.local(self.x, self.y)
+                if along > thing.extra.get("length", 0.0) + config.DESPAWN_BEHIND:
+                    continue
+            elif ahead < -config.DESPAWN_BEHIND:
                 continue
             keep.append(thing)
-        self.things = keep
+        # A platform and its swarm always leave together.
+        kept = {id(t) for t in keep}
+        self.things = [
+            t
+            for t in keep
+            if "partner" not in t.extra or id(t.extra["partner"]) in kept
+        ]
+        if self.on_platform is not None and id(self.on_platform) not in kept:
+            self.on_platform = None
 
     def _ping_things(self):
         hearing = self.hearing_distance
@@ -993,6 +1582,14 @@ class Game:
         for thing in self.things:
             if self.time < thing.next_ping:
                 continue
+
+            # A platform's knocking marks its front edge, so it goes
+            # quiet once you're past the edge or up on top.
+            if thing.kind == "platform":
+                along, _ = thing.local(self.x, self.y)
+                if along >= 0 or self.on_platform is thing:
+                    thing.next_ping = self.time + 0.25
+                    continue
 
             ahead, side, dist = self.relative(thing)
             if dist > hearing:
@@ -1008,14 +1605,26 @@ class Game:
             if behind:
                 volume *= config.BEHIND_VOLUME
 
+            # The swarm is below you while you're up on its platform or
+            # flying over it: muffled and quieter.
+            if (
+                thing.kind == "field"
+                and dist < 0.01
+                and (self.on_platform is not None or self.airborne)
+            ):
+                behind = True
+                volume *= 0.35
+
             # Pan by the angle to the thing: straight ahead is centre,
             # directly to your side is fully in that ear.
             pan = side / dist if dist > 0.01 else 0.0
 
             self.sounds.play_object(thing.kind, pan, volume, behind)
 
-            if thing.is_obstacle:
+            if thing.kind in ("obstacle", "wall"):
                 near, far = config.PING_INTERVAL_NEAR, config.PING_INTERVAL_FAR
+            elif thing.kind == "field":
+                near, far = 0.6, 1.6
             else:
                 near, far = (
                     config.POWERUP_PING_INTERVAL_NEAR,

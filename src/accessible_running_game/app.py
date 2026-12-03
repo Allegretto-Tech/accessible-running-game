@@ -76,6 +76,8 @@ class App:
             flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
         elif g.airborne:
             flags.append("in the air")
+        elif g.on_platform is not None:
+            flags.append("on a platform")
         if g.multiplier_left:
             flags.append(f"x{g.multiplier} for {g.multiplier_left} more")
         if g.safe:
@@ -84,7 +86,7 @@ class App:
             f"Speed {g.speed} (top {g.cap})   Energy {round(g.energy)}%   "
             f"Lives {g.lives}   Rockets {g.rockets}",
             f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg   "
-            f"Time {int(g.time) // 60}:{int(g.time) % 60:02d}",
+            f"Time {int(g.time) // 60}:{int(g.time) % 60:02d}   Level {g.level}",
             ", ".join(flags),
         )
 
@@ -317,9 +319,78 @@ def _sound_items(app):
         ),
         (
             "Rocket flight",
-            "The engine roars for the whole 20 second flight. It fades and a falling "
-            "whistle plays as you come back down. Press Enter again to stop it early.",
+            "The engine roars for as long as you fly. Here's a few seconds of it. "
+            "Press Enter again to stop it early.",
             _toggle(s, "rocket_engine"),
+        ),
+        (
+            "Rocket boost",
+            "Space while you fly. A surging whoosh adds 20 more seconds in the sky, "
+            "up to 2 minutes for the whole flight.",
+            lambda: s.play("rocket_boost"),
+        ),
+        (
+            "Rocket coming down",
+            "The last 5 seconds of a flight. The engine fades and a falling whistle "
+            "plays. Boost now and the engine fires right back up.",
+            _toggle(s, "rocket_descent"),
+        ),
+        (
+            "New level",
+            "A sparkly climbing arpeggio. Every 2 minutes the game gets a little "
+            "harder.",
+            lambda: s.play("level_up"),
+        ),
+        (
+            "Wall ahead",
+            "From 10 minutes on. A deep, low foghorn hum. It's too wide to walk "
+            "around, so you have to jump it.",
+            obj("wall", 0.0),
+        ),
+        (
+            "Jump now",
+            "A quick double beep leaping up. A wall or platform is in jumping range. "
+            "Press Space now and you'll clear it.",
+            lambda: s.play("jump_cue"),
+        ),
+        (
+            "Platform ahead",
+            "From 20 minutes on. Two hollow wooden knocks from the front edge of a "
+            "platform. Turn toward them so you land in the middle.",
+            obj("platform", 0.0),
+        ),
+        (
+            "Swarm of obstacles",
+            "A crowd of buzzes all at once. That's the big group of obstacles "
+            "around and under a platform. Don't run into it on foot. When you're up "
+            "on the platform you hear it muffled, below you.",
+            obj("field", 0.0),
+        ),
+        (
+            "Landing on a platform",
+            "A hollow wooden boom. You made it up.",
+            lambda: s.play("platform_land"),
+        ),
+        (
+            "Walking on a platform",
+            "Your footsteps sound hollow and woody while you're up top.",
+            fanfare("platform_step", "platform_step", "platform_step"),
+        ),
+        (
+            "Platform edge on your right",
+            "A dry wooden creak. You're drifting toward that edge, so turn the other "
+            "way, left.",
+            lambda: s.play("platform_edge", pan=0.8),
+        ),
+        (
+            "Off the far end",
+            "A little slide down and a soft landing. You got past the swarm.",
+            lambda: s.play("platform_drop"),
+        ),
+        (
+            "Fell off the side",
+            "A quick falling whistle. You stepped off the edge into the swarm.",
+            lambda: s.play("platform_fall"),
         ),
         (
             "Autopilot on",
@@ -428,11 +499,23 @@ HOW_TO_PLAY = (
     "Space to jump, then press R while you're in the air. The rocket carries you "
     "through the sky for 20 seconds at high speed, high above every obstacle, "
     "without using any energy. It's the quickest way to rack up distance. "
+    "While you fly, press Space for a boost of 20 more seconds, up to 2 minutes "
+    "in all. "
     "Multiplier power-ups make your next 10 power-ups count double. Grab another "
     "while it's running and it goes up to triple, then quadruple at most. "
     "Moving uses energy, and sprinting uses it much faster. Below 50 percent you "
     "get tired and your top speed drops. If energy hits 0, or you hit an obstacle, "
     "you lose a life. You start with one life. "
+    "The game starts gentle, with just one obstacle in earshot at a time, and gets "
+    "harder the longer you play. Every 2 minutes you hear a new level. How hard it "
+    "gets also depends on your speed, so walking slowly always stays playable. "
+    "At 10 minutes, walls arrive. A wall hums low and deep, and it's too wide to "
+    "walk around, so you have to jump it. "
+    "At 20 minutes, platforms arrive. Hollow knocks mark the front of a raised "
+    "platform sitting over a big buzzing swarm of obstacles. Turn toward the knocks, "
+    "jump up onto the platform, keep to the middle, since a creak means you're near "
+    "an edge, and run off the far end. There's a power-up waiting on top. "
+    "For walls and platforms, a quick double beep means you're in range, so jump. "
     "Press C to turn on computer autopilot. The computer steers around obstacles "
     "and toward power-ups for you, while you keep control of your speed. It's "
     "great for hearing how the game plays before you try it yourself. Press C "

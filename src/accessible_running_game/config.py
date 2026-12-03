@@ -101,14 +101,14 @@ SPAWN_FRACTION = 0.85
 
 # Obstacles: a new one every OBSTACLE_GAP_SECONDS of travel (randomly
 # between the two numbers), never closer together than
-# MIN_OBSTACLE_GAP squares. The gap shrinks as you go further.
+# MIN_OBSTACLE_GAP squares. The gap shrinks toward HARDEST_GAP_SECONDS
+# as the game gets harder (see Difficulty below).
 OBSTACLE_GAP_SECONDS = (2.4, 4.2)
 HARDEST_GAP_SECONDS = (1.4, 2.6)
-# Distance travelled at which obstacles are as dense as they get.
-FULL_DIFFICULTY_DISTANCE = 6000.0
 MIN_OBSTACLE_GAP = 18.0
-# Chance that an obstacle sits right in your path, not off to a side.
-OBSTACLE_IN_PATH_CHANCE = 0.6
+# Chance that an obstacle sits right in your path, not off to a side:
+# (at the start, at full difficulty).
+OBSTACLE_IN_PATH_CHANCE = (0.5, 0.7)
 OBSTACLE_SIDE_OFFSET = (2.5, 8.0)
 
 # Power-ups.
@@ -177,3 +177,62 @@ AUTOPILOT_OBSTACLE_CLEARANCE = 4.0
 # If an obstacle on your path is closer than this many seconds of
 # running, it's too late to steer, so it jumps instead.
 AUTOPILOT_JUMP_SECONDS = 0.4
+
+# ------------------------------------------------------------------
+# Rocket boosts (Space while flying)
+# ------------------------------------------------------------------
+
+# Each press of Space mid-flight adds this many seconds...
+ROCKET_BOOST_SECONDS = 20.0
+# ...but one flight never lasts longer than this in total.
+ROCKET_MAX_FLIGHT_SECONDS = 120.0
+
+# ------------------------------------------------------------------
+# Difficulty over time
+# ------------------------------------------------------------------
+
+# A new level is announced every this many seconds of play.
+LEVEL_SECONDS = 120.0
+# Obstacles keep getting denser until this many seconds in, then
+# level off. Levels keep counting for bragging rights.
+FULL_DIFFICULTY_SECONDS = 1800.0
+# Difficulty is also scaled by your speed, so slow walking never turns
+# into a wall of noise. At speed 1 the game only ever gets this
+# fraction as hard as it does at speed 30.
+SLOW_SPEED_DIFFICULTY = 0.55
+# The most obstacles you can hear in front of you at once:
+# (at the start, at full difficulty).
+OBSTACLES_HEARD = (1, 5)
+
+# How long before and after a wall or platform nothing else appears,
+# in seconds of running on top of the jump itself, and never fewer
+# than SPECIAL_MIN_CLEARANCE squares. That's your breathing room.
+SPECIAL_REACTION_SECONDS = 2.5
+SPECIAL_MIN_CLEARANCE = 30.0
+# A double beep tells you to jump once a wall or platform is within
+# this fraction of your jump's length. Jump on the beep and you clear
+# it with room to spare.
+JUMP_CUE_FRACTION = 0.7
+
+# Walls: after this many seconds, some obstacles become walls that are
+# too wide to walk around, so you have to jump them.
+WALLS_START_SECONDS = 600.0
+WALL_HALF_LENGTH = 120.0
+# Seconds of running between walls: (when walls start, at full difficulty).
+WALL_GAP_SECONDS = ((40.0, 60.0), (22.0, 36.0))
+
+# Platforms: after this many seconds, you'll meet raised platforms
+# sitting over a big field of obstacles. Jump up onto the platform,
+# stay in the middle, and drop off the far end.
+PLATFORMS_START_SECONDS = 1200.0
+# Seconds of running between platforms: (at the start, at full difficulty).
+PLATFORM_GAP_SECONDS = ((55.0, 80.0), (38.0, 58.0))
+# The platform is this many squares either side of its middle line,
+# and the obstacle field underneath is much wider.
+PLATFORM_HALF_WIDTH = 5.0
+FIELD_HALF_WIDTH = 40.0
+# After the jump that lands you on it, a platform lasts this many
+# more seconds of running at the speed you had when it appeared.
+PLATFORM_WALK_SECONDS = 6.0
+# A creak warns you when you're this close to a platform's edge.
+PLATFORM_EDGE_WARNING = 2.0

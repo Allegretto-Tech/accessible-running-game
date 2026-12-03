@@ -16,7 +16,7 @@ class FakeSounds:
     def __init__(self):
         self.played = []
 
-    def play(self, name, pan=0.0, volume=1.0):
+    def play(self, name, pan=0.0, volume=1.0, loops=0):
         self.played.append(name)
         return None
 
@@ -462,3 +462,260 @@ def test_manual_turn_overrides_autopilot():
     g.toggle_autopilot()
     run(g, 1.0, turn=-1)
     assert 300 < g.heading < 360
+
+
+# ------------------------------------------------------------------
+# Rocket boosts
+# ------------------------------------------------------------------
+
+
+def launch(g):
+    g.speed = 30
+    g.jump()
+    g.press_rocket()
+    assert g.rocketing
+
+
+def test_space_boosts_rocket_by_twenty_seconds():
+    g = make_game()
+    launch(g)
+    before = g.land_at
+    g.jump()
+    assert g.land_at == pytest.approx(before + config.ROCKET_BOOST_SECONDS)
+    assert g.sounds.count("rocket_boost") == 1
+
+
+def test_rocket_boosts_cap_at_two_minutes():
+    g = make_game()
+    launch(g)
+    for _ in range(10):
+        g.jump()
+    assert g.land_at - g.rocket_launched_at == pytest.approx(
+        config.ROCKET_MAX_FLIGHT_SECONDS
+    )
+    assert g.rocket_boosts == 5
+    assert g.sounds.count("speed_blocked") == 5
+    run(g, config.ROCKET_MAX_FLIGHT_SECONDS - 1.0)
+    assert g.rocketing
+    run(g, 2.0)
+    assert not g.rocketing and not g.airborne
+
+
+def test_boost_during_descent_restarts_engine():
+    g = make_game()
+    launch(g)
+    run(g, config.ROCKET_DURATION - config.ROCKET_WARNING_SECONDS + 0.5)
+    assert g.rocket_warned and g.sounds.count("rocket_descent") == 1
+    g.jump()
+    assert not g.rocket_warned
+    assert g.sounds.count("rocket_engine") == 2
+    run(g, config.ROCKET_BOOST_SECONDS - config.ROCKET_WARNING_SECONDS - 1.0)
+    assert g.rocketing
+
+
+# ------------------------------------------------------------------
+# Difficulty over time
+# ------------------------------------------------------------------
+
+
+def test_levels_are_announced_every_two_minutes():
+    g = make_game()
+    run(g, config.LEVEL_SECONDS + 0.1)
+    assert g.level == 2
+    assert g.sounds.count("level_up") == 1
+    run(g, config.LEVEL_SECONDS)
+    assert g.level == 3
+
+
+def test_difficulty_grows_with_time_and_is_gentler_when_slow():
+    g = make_game()
+    g.speed = 30
+    assert g._difficulty() == 0
+    g.time = config.FULL_DIFFICULTY_SECONDS / 2
+    assert g._difficulty() == pytest.approx(0.5)
+    g.time = config.FULL_DIFFICULTY_SECONDS * 3
+    assert g._difficulty() == pytest.approx(1.0)
+    g.speed = 1
+    assert g._difficulty() == pytest.approx(config.SLOW_SPEED_DIFFICULTY)
+
+
+def spawning_game(seed=1):
+    return Game(FakeSounds(), Speech(enabled=False), seed=seed)
+
+
+def test_start_has_only_one_obstacle_in_earshot():
+    g = spawning_game()
+    g.lives = 99
+    g.speed = 20
+    worst = 0
+    for _ in range(60 * 90):
+        g.update(DT)
+        worst = max(worst, g._obstacles_heard())
+    assert worst == 1
+
+
+def test_more_obstacles_in_earshot_later():
+    g = spawning_game()
+    g.lives = 999
+    g.speed = 30
+    g.time = config.FULL_DIFFICULTY_SECONDS
+    g.level = 99
+    worst = 0
+    for _ in range(60 * 90):
+        g.update(DT)
+        worst = max(worst, g._obstacles_heard())
+    assert worst >= 3
+
+
+def test_walls_and_platforms_unlock_on_time():
+    g = spawning_game()
+    g.lives = 999
+    g.speed = 20
+    for _ in range(60 * 60):
+        g.update(DT)
+    assert not g.walls_on and g.walls_met == 0
+
+    g.time = config.WALLS_START_SECONDS
+    for _ in range(60 * 120):
+        g.update(DT)
+    assert g.walls_on and g.walls_met > 0
+    assert g.platforms_met == 0
+
+    g.time = config.PLATFORMS_START_SECONDS
+    for _ in range(60 * 180):
+        g.update(DT)
+    assert g.platforms_on and g.platforms_met > 0
+
+
+# ------------------------------------------------------------------
+# Walls
+# ------------------------------------------------------------------
+
+
+def run_until(g, sound, seconds=20.0):
+    for _ in range(round(seconds / DT)):
+        g.update(DT)
+        if sound in g.sounds.played:
+            return True
+    return False
+
+
+def test_walking_into_a_wall_costs_a_life():
+    g = make_game()
+    g.lives = 2
+    g.speed = 10
+    g._structure("wall", 30, config.WALL_HALF_LENGTH)
+    run(g, 5.0)
+    assert g.lives == 1
+    assert not any(t.kind == "wall" for t in g.things)
+
+
+def test_wall_is_too_wide_to_steer_around():
+    g = make_game()
+    g.speed = 10
+    g._structure("wall", 60, config.WALL_HALF_LENGTH)
+    run(g, 0.8, turn=1)  # veer off at about 45 degrees and keep going
+    run(g, 20.0)
+    assert g.over
+    assert "wall" in g.game_over_reason
+
+
+def test_jumping_on_the_beep_clears_a_wall():
+    for speed in (1, 10, 30):
+        g = make_game()
+        g.speed = speed
+        g._structure("wall", 150, config.WALL_HALF_LENGTH)
+        assert run_until(g, "jump_cue", 120.0)
+        g.jump()
+        run(g, 3.0)
+        assert not g.over, speed
+        assert g.walls_jumped == 1
+
+
+# ------------------------------------------------------------------
+# Platforms
+# ------------------------------------------------------------------
+
+
+def test_jump_onto_platform_and_run_off_the_end():
+    for speed in (1, 10, 30):
+        g = make_game()
+        g.speed = speed
+        g._place_platform(game.velocity(speed), 150)
+        assert run_until(g, "jump_cue", 120.0)
+        g.jump()
+        run(g, 2.5)
+        assert g.on_platform is not None, speed
+        assert "platform_land" in g.sounds.played
+        assert run_until(g, "platform_drop", 60.0), speed
+        assert g.on_platform is None
+        assert not g.over and "obstacle_hit" not in g.sounds.played
+        assert g.platforms_climbed == 1
+        assert g.powerups_collected == 1  # the prize on top
+
+
+def test_running_into_platform_on_foot_costs_a_life():
+    g = make_game()
+    g.lives = 2
+    g.speed = 10
+    g._place_platform(game.velocity(10), 40)
+    run(g, 10.0)
+    assert g.lives == 1
+    assert not any(t.is_structure for t in g.things)
+
+
+def test_walking_around_the_swarm_still_hits_it():
+    g = make_game()
+    g.speed = 10
+    g._place_platform(game.velocity(10), 40)
+    # Shift sideways off the platform line, into the swarm.
+    g.x += config.PLATFORM_HALF_WIDTH + 8
+    run(g, 10.0)
+    assert g.over
+    assert "swarm" in g.game_over_reason
+
+
+def test_falling_off_the_side_of_a_platform():
+    g = make_game()
+    g.speed = 10
+    g._place_platform(game.velocity(10), 15)
+    g.jump()
+    run(g, 2.2)
+    assert g.on_platform is not None
+    run(g, 6.0, turn=1)
+    assert "platform_edge" in g.sounds.played
+    assert "platform_fall" in g.sounds.played
+    assert g.over
+
+
+def test_platform_blocks_other_spawns():
+    g = spawning_game()
+    g.speed = 20
+    g._place_platform(game.velocity(20), 100)
+    g.next_obstacle_at = 0
+    g.next_powerup_at = 0
+    g.update(DT)
+    kinds = [t.kind for t in g.things]
+    assert kinds.count("obstacle") == 0
+    assert len(kinds) == 3  # platform, swarm, and the prize
+
+
+# ------------------------------------------------------------------
+# Autopilot with walls and platforms
+# ------------------------------------------------------------------
+
+
+def test_autopilot_jumps_walls_and_climbs_platforms():
+    g = make_game()
+    g.speed = 15
+    g._structure("wall", 100, config.WALL_HALF_LENGTH)
+    g.toggle_autopilot()
+    run(g, 12.0)
+    assert g.walls_jumped == 1 and not g.over
+
+    g._place_platform(game.velocity(15), 120)
+    # Start off to one side so it has to line up.
+    g.x += 3.0
+    run(g, 30.0)
+    assert g.platforms_climbed == 1
+    assert not g.over
