@@ -520,6 +520,7 @@ def test_boost_during_descent_restarts_engine():
 
 def test_levels_are_announced_every_two_minutes():
     g = make_game()
+    g.speed = 5  # levels only count time spent moving
     run(g, config.LEVEL_SECONDS + 0.1)
     assert g.level == 2
     assert g.sounds.count("level_up") == 1
@@ -531,9 +532,9 @@ def test_difficulty_grows_with_time_and_is_gentler_when_slow():
     g = make_game()
     g.speed = 30
     assert g._difficulty() == 0
-    g.time = config.FULL_DIFFICULTY_SECONDS / 2
+    g.run_time = config.FULL_DIFFICULTY_SECONDS / 2
     assert g._difficulty() == pytest.approx(0.5)
-    g.time = config.FULL_DIFFICULTY_SECONDS * 3
+    g.run_time = config.FULL_DIFFICULTY_SECONDS * 3
     assert g._difficulty() == pytest.approx(1.0)
     g.speed = 1
     assert g._difficulty() == pytest.approx(config.SLOW_SPEED_DIFFICULTY)
@@ -558,7 +559,7 @@ def test_more_obstacles_in_earshot_later():
     g = spawning_game()
     g.lives = 999
     g.speed = 30
-    g.time = config.FULL_DIFFICULTY_SECONDS
+    g.run_time = config.FULL_DIFFICULTY_SECONDS
     g.level = 99
     worst = 0
     for _ in range(60 * 90):
@@ -575,13 +576,13 @@ def test_walls_and_platforms_unlock_on_time():
         g.update(DT)
     assert not g.walls_on and g.walls_met == 0
 
-    g.time = config.WALLS_START_SECONDS
+    g.run_time = config.WALLS_START_SECONDS
     for _ in range(60 * 120):
         g.update(DT)
     assert g.walls_on and g.walls_met > 0
     assert g.platforms_met == 0
 
-    g.time = config.PLATFORMS_START_SECONDS
+    g.run_time = config.PLATFORMS_START_SECONDS
     for _ in range(60 * 180):
         g.update(DT)
     assert g.platforms_on and g.platforms_met > 0

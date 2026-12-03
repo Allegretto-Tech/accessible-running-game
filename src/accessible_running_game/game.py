@@ -255,7 +255,12 @@ class Game:
         self.speech = speech
         self.rng = random.Random(seed)
 
+        # Two clocks. time always ticks and drives timers like pings,
+        # jumps, and safety. run_time only ticks while you're moving,
+        # so standing at speed 0 really is a pause: levels, walls,
+        # platforms, and difficulty all wait for you.
         self.time = 0.0
+        self.run_time = 0.0
         self.over = False
         self.game_over_reason = ""
 
@@ -776,6 +781,8 @@ class Game:
             return
 
         self.time += dt
+        if self.speed > 0 or self.airborne:
+            self.run_time += dt
         self._check_level()
 
         # On autopilot the computer steers, but holding A or D still
@@ -807,19 +814,19 @@ class Game:
         their time comes.
         """
 
-        level = 1 + int(self.time // config.LEVEL_SECONDS)
+        level = 1 + int(self.run_time // config.LEVEL_SECONDS)
         news = []
         if level > self.level:
             self.level = level
             news.append(f"Level {level}!")
-        if not self.walls_on and self.time >= config.WALLS_START_SECONDS:
+        if not self.walls_on and self.run_time >= config.WALLS_START_SECONDS:
             self.walls_on = True
             self.next_wall_at = self.distance
             news.append(
                 "Walls! From now on you'll meet walls too wide to walk around. "
                 "They hum low and deep. When you hear the quick double beep, jump."
             )
-        if not self.platforms_on and self.time >= config.PLATFORMS_START_SECONDS:
+        if not self.platforms_on and self.run_time >= config.PLATFORMS_START_SECONDS:
             self.platforms_on = True
             self.next_platform_at = self.distance
             news.append(
@@ -848,7 +855,7 @@ class Game:
         )
 
     def _time_ramp(self):
-        return min(1.0, self.time / config.FULL_DIFFICULTY_SECONDS)
+        return min(1.0, self.run_time / config.FULL_DIFFICULTY_SECONDS)
 
     def _difficulty(self):
         """
