@@ -90,6 +90,8 @@ class SoundBank:
             "breath": synth.breath,
             "energy_warning": synth.energy_warning,
             "turn_tick": synth.turn_tick,
+            "autopilot_on": synth.autopilot_on,
+            "autopilot_off": synth.autopilot_off,
             "menu_move": synth.menu_move,
             "menu_wrap": synth.menu_wrap,
             "menu_select": synth.menu_select,

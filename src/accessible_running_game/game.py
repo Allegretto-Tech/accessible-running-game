@@ -187,6 +187,8 @@ HELP_TEXT = (
     "A high double chime is energy, a low heartbeat chime is an extra life, "
     "a rising whoop is a rocket, and three quick dings are a multiplier, which "
     "doubles your next 10 power-ups. "
+    "C turns computer autopilot on or off. The computer steers for you, and "
+    "you still control your speed with W and S. "
     "Control stops speech. Press Escape twice to return to the main menu."
 )
 
@@ -234,6 +236,11 @@ class Game:
         # multiplier_left > 0 count multiplier times over.
         self.multiplier = 1
         self.multiplier_left = 0
+
+        # Computer autopilot: the computer steers (and jumps only when
+        # it can't steer clear in time), while you keep the speed.
+        self.autopilot = False
+        self.autopilot_heading = None  # the heading it last aimed for
 
         # Safety after losing a life.
         self.safe_until = 0.0
@@ -460,6 +467,130 @@ class Game:
     def speak_help(self):
         self.speech.say(HELP_TEXT, key="help", priority=NORMAL, replace=True)
 
+    def toggle_autopilot(self):
+        """
+        The C key. The computer takes over steering, so you can sit
+        back and listen to how the game plays. Speed stays yours.
+        """
+
+        if self.over:
+            return
+        self.autopilot = not self.autopilot
+        self.autopilot_heading = None
+        if self.autopilot:
+            self.sounds.play("autopilot_on")
+            text = (
+                "Autopilot on. The computer is steering. "
+                "You still control speed with W and S. Press C to take back control."
+            )
+            if self.speed == 0:
+                text += " Press W to start moving."
+        else:
+            self.sounds.play("autopilot_off")
+            text = "Autopilot off. You're steering."
+        self.speech.say(text, key="autopilot", priority=HIGH, replace=True)
+
+    # --------------------------------------------------------------
+    # Autopilot brain
+    # --------------------------------------------------------------
+
+    def _autopilot_turn(self):
+        """
+        Pick the best direction to run in and return which way to turn
+        (-1, 0, or +1) to face it.
+
+        It tries lots of directions, from sharp left to sharp right,
+        and scores each one like a straight line drawn out in front of
+        you: obstacles on the line cost a lot (more when they're
+        close), power-ups on the line earn points, and turning far off
+        your current path costs a little so it doesn't zig-zag.
+        """
+
+        if self.speed <= 0 or self.rocketing:
+            return 0
+
+        lookahead = max(self.hearing_distance, 1.0)
+        seen = []
+        for thing in self.things:
+            ahead, side, dist = self.relative(thing)
+            if ahead <= 0 or dist > lookahead:
+                continue
+            if thing.is_obstacle and thing.cleared:
+                continue
+            seen.append((thing, ahead, side, dist))
+
+        # Candidate directions, in degrees relative to where you face,
+        # plus the exact direction of every power-up so it can aim
+        # straight at one.
+        span = config.AUTOPILOT_MAX_ANGLE
+        candidates = list(range(-span, span + 1, config.AUTOPILOT_ANGLE_STEP))
+        for thing, ahead, side, _ in seen:
+            if not thing.is_obstacle:
+                angle = math.degrees(math.atan2(side, ahead))
+                if abs(angle) <= span:
+                    candidates.append(angle)
+
+        best_angle, best_score = 0.0, -math.inf
+        for angle in candidates:
+            score = self._autopilot_score(angle, seen, lookahead)
+            if score > best_score:
+                best_angle, best_score = angle, score
+
+        self.autopilot_heading = (self.heading + best_angle) % 360.0
+
+        self._autopilot_jump(seen)
+
+        if abs(best_angle) < config.AUTOPILOT_DEADBAND:
+            return 0
+        return 1 if best_angle > 0 else -1
+
+    def _autopilot_score(self, angle, seen, lookahead):
+        r = math.radians(angle)
+        cos_a, sin_a = math.cos(r), math.sin(r)
+        score = 0.0
+
+        for thing, ahead, side, _ in seen:
+            along = ahead * cos_a + side * sin_a
+            if along <= 0:
+                continue
+            off_line = abs(side * cos_a - ahead * sin_a)
+            closeness = 1.0 - min(1.0, along / lookahead)
+
+            if thing.is_obstacle:
+                clear = config.AUTOPILOT_OBSTACLE_CLEARANCE
+                if off_line < clear:
+                    score -= 100.0 * (1.0 - off_line / clear) * (1.0 + 3.0 * closeness)
+            elif off_line < config.POWERUP_COLLECT_RADIUS:
+                value = 30.0
+                if thing.kind == "energy" and self.energy < config.TIRED_ENERGY:
+                    value = 60.0
+                score += value * (1.0 + closeness)
+
+        # Prefer running straight, and prefer sticking with the last plan.
+        score -= 0.15 * abs(angle)
+        if self.autopilot_heading is not None:
+            change = (self.heading + angle - self.autopilot_heading + 180.0) % 360.0
+            score -= 0.1 * abs(change - 180.0)
+        return score
+
+    def _autopilot_jump(self, seen):
+        """
+        A last resort: jump when an obstacle is right on your path and
+        too close to steer around.
+        """
+
+        if self.airborne or self.safe:
+            return
+        reach = velocity(self.speed) * config.AUTOPILOT_JUMP_SECONDS + 2.0
+        for thing, ahead, side, _ in seen:
+            if (
+                thing.is_obstacle
+                and ahead < reach
+                and abs(side) < config.OBSTACLE_HIT_RADIUS + 0.75
+            ):
+                self.jump()
+                return
+
     # --------------------------------------------------------------
     # The frame update
     # --------------------------------------------------------------
@@ -474,6 +605,11 @@ class Game:
             return
 
         self.time += dt
+
+        # On autopilot the computer steers, but holding A or D still
+        # nudges you yourself.
+        if self.autopilot and not turn:
+            turn = self._autopilot_turn()
 
         self._announce_speed()
         self._turn(dt, turn)
@@ -968,6 +1104,8 @@ def run_game(app):
                 game.speak_time()
             elif key == pygame.K_r:
                 game.press_rocket()
+            elif key == pygame.K_c:
+                game.toggle_autopilot()
             elif key == pygame.K_F1:
                 game.speak_help()
 

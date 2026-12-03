@@ -70,6 +70,8 @@ class App:
             self.show_text("Game over", f"Distance {round(g.distance)} squares")
             return
         flags = []
+        if g.autopilot:
+            flags.append("autopilot")
         if g.rocketing:
             flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
         elif g.airborne:
@@ -320,6 +322,16 @@ def _sound_items(app):
             _toggle(s, "rocket_engine"),
         ),
         (
+            "Autopilot on",
+            "C key. Three machine beeps climbing up. The computer is steering.",
+            lambda: s.play("autopilot_on"),
+        ),
+        (
+            "Autopilot off",
+            "C key again. The beeps climb down. You're steering again.",
+            lambda: s.play("autopilot_off"),
+        ),
+        (
             "Getting tired",
             "Low energy pulled your top speed down a level.",
             lambda: s.play("tired_slowdown"),
@@ -421,6 +433,10 @@ HOW_TO_PLAY = (
     "Moving uses energy, and sprinting uses it much faster. Below 50 percent you "
     "get tired and your top speed drops. If energy hits 0, or you hit an obstacle, "
     "you lose a life. You start with one life. "
+    "Press C to turn on computer autopilot. The computer steers around obstacles "
+    "and toward power-ups for you, while you keep control of your speed. It's "
+    "great for hearing how the game plays before you try it yourself. Press C "
+    "again to take back control. "
     "In the game, press E for energy, L for lives, T for time, R for rockets, "
     "and F1 for help. "
     "Press Escape to go back to the menu."

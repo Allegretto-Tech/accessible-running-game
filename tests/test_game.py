@@ -382,7 +382,9 @@ def test_rocket_flight():
     run(g, 1.0)
     assert not g.rocketing and not g.airborne
     flown = g.distance - start
-    expected = game.velocity(30) * config.ROCKET_SPEED_MULTIPLIER * config.ROCKET_DURATION
+    expected = (
+        game.velocity(30) * config.ROCKET_SPEED_MULTIPLIER * config.ROCKET_DURATION
+    )
     assert flown == pytest.approx(expected, rel=0.03)
     assert g.speed == 30
 
@@ -400,3 +402,63 @@ def test_powerup_mix_includes_new_kinds():
     g = make_game()
     kinds = {g._pick_powerup() for _ in range(500)}
     assert kinds == {"energy", "life", "rocket", "multiplier"}
+
+
+# ------------------------------------------------------------------
+# Computer autopilot
+# ------------------------------------------------------------------
+
+
+def test_autopilot_toggles_and_leaves_speed_alone():
+    g = make_game()
+    g.toggle_autopilot()
+    assert g.autopilot
+    assert g.sounds.count("autopilot_on") == 1
+    run(g, 1.0)
+    assert g.speed == 0  # it never touches speed
+    g.toggle_autopilot()
+    assert not g.autopilot
+    assert g.sounds.count("autopilot_off") == 1
+
+
+def test_autopilot_steers_around_obstacle_in_path():
+    g = make_game()
+    for _ in range(10):
+        g.change_speed(+1)
+    g.things.append(Thing("obstacle", 0.0, 60.0, born=0.0))
+    g.toggle_autopilot()
+    run(g, 8.0)
+    assert g.lives == config.START_LIVES
+    assert not g.over
+    assert g.heading != 0
+    assert g.obstacles_jumped == 0  # it steered, it didn't need to jump
+
+
+def test_autopilot_runs_into_powerup_off_to_the_side():
+    g = make_game()
+    for _ in range(10):
+        g.change_speed(+1)
+    g.energy = 40.0
+    g.things.append(Thing("energy", 20.0, 80.0, born=0.0))
+    g.toggle_autopilot()
+    run(g, 15.0)
+    assert g.powerups_collected == 1
+
+
+def test_autopilot_jumps_when_too_close_to_steer():
+    g = make_game()
+    for _ in range(20):
+        g.change_speed(+1)
+    g.things.append(Thing("obstacle", 0.0, 5.0, born=0.0))
+    g.toggle_autopilot()
+    run(g, 3.0)
+    assert not g.over
+    assert g.obstacles_jumped == 1
+
+
+def test_manual_turn_overrides_autopilot():
+    g = make_game()
+    g.change_speed(+1)
+    g.toggle_autopilot()
+    run(g, 1.0, turn=-1)
+    assert 300 < g.heading < 360

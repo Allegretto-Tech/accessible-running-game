@@ -14,7 +14,7 @@ Learn game sounds is the best place to start. Every sound in the game is listed 
 
 ## Controls
 
-W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
+W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). C turns computer autopilot on or off (see Autopilot below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
 
 ## Speed
 
@@ -47,6 +47,12 @@ Rocket power-ups sound like a smooth upward whoop with a little tap at the top, 
 You start with one rocket. Press R while you're on the ground to hear how many you have. To launch one, get to speed 30, press Space to jump, then press R while you're still in the air. If you're not at speed 30, or not jumping, R just tells you what you need.
 
 A rocket carries you through the sky for 20 seconds at four times your top running speed, which covers roughly 2,700 squares. Up there you're far above everything, so nothing can hit you, the field is cleared, nothing new appears, and you use no energy. You hear an ignition roar, then the engine for the whole flight. With 5 seconds left the voice says you're coming down, the engine fades, and a falling whistle plays. When you land you hear how far the rocket carried you, and you keep running at your chosen speed. It's the quickest way to rack up distance when you're going for a big run.
+
+## Autopilot
+
+Press C during a game to turn on computer autopilot. The computer takes over steering: it turns you around obstacles and toward power-ups, and if an obstacle ever ends up too close to steer around, it jumps over it. You keep full control of your speed with W and S, so you decide how fast the demo runs, and the computer won't move you at all while you're stopped. You can still launch rockets yourself, and holding A or D nudges you by hand without turning autopilot off. Press C again to take back the wheel. Three machine beeps climbing up mean autopilot is on, and the same beeps climbing down mean it's off.
+
+It's a great way to hear how the game plays before you try it, or just to sit back and listen to the computer run. Under the hood, every frame it imagines straight lines fanning out in front of you, from sharp left to sharp right, scores each one (obstacles on a line cost points, power-ups on it earn points, turning sharply costs a little), and turns toward the best one. Its settings live in the Autopilot section of `config.py`.
 
 ## Lives
 

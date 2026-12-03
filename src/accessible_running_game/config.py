@@ -160,3 +160,20 @@ ROCKET_DURATION = 20.0
 ROCKET_SPEED_MULTIPLIER = 4.0
 # You're told when the rocket has this many seconds left.
 ROCKET_WARNING_SECONDS = 5.0
+
+# ------------------------------------------------------------------
+# Computer autopilot (the C key)
+# ------------------------------------------------------------------
+
+# The directions it considers, in degrees either side of straight
+# ahead, and how finely it checks them.
+AUTOPILOT_MAX_ANGLE = 70
+AUTOPILOT_ANGLE_STEP = 3
+# It stops turning once it's within this many degrees of its target.
+AUTOPILOT_DEADBAND = 1.5
+# It steers to keep at least this many squares between you and an
+# obstacle as you pass.
+AUTOPILOT_OBSTACLE_CLEARANCE = 4.0
+# If an obstacle on your path is closer than this many seconds of
+# running, it's too late to steer, so it jumps instead.
+AUTOPILOT_JUMP_SECONDS = 0.4

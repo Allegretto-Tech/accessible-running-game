@@ -659,6 +659,48 @@ def menu_back():
     return _finish(wave, 0.4)
 
 
+# ==================================================================
+# Autopilot
+# ==================================================================
+
+
+def _robot_blip(freq, duration):
+    """
+    A square-ish, slightly buzzy tone, so autopilot sounds like a
+    machine instead of a bell or a menu click.
+    """
+
+    t = _time(duration)
+    tone = np.sign(np.sin(2 * np.pi * freq * t)) * 0.5 + np.sin(2 * np.pi * freq * t)
+    tone = _filter(tone, "lowpass", 3000.0)
+    return tone * _env(t, 18, 0.004)
+
+
+def autopilot_on():
+    """
+    The computer takes the wheel: three quick machine beeps climbing up.
+    """
+
+    total = 0.4
+    wave = sum(
+        _at(_robot_blip(freq, 0.12), i * 0.1, total)
+        for i, freq in enumerate((523.3, 659.3, 784.0))
+    )
+    return _finish(wave, 0.4)
+
+
+def autopilot_off():
+    """
+    You take the wheel back: the same beeps climbing down.
+    """
+
+    total = 0.4
+    wave = sum(
+        _at(_robot_blip(freq, 0.12), i * 0.1, total)
+        for i, freq in enumerate((784.0, 659.3, 523.3))
+    )
+    return _finish(wave, 0.4)
+
 
 # ==================================================================
 # Rockets
