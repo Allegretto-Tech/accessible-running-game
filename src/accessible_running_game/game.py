@@ -110,11 +110,15 @@ def speed_cap(energy):
 # ==================================================================
 
 
-POWERUP_KINDS = ("energy", "life", "rocket", "multiplier")
+POWERUP_KINDS = ("energy", "life", "rocket", "multiplier", "vehicle")
 # Big things laid out along a line instead of sitting at one point.
 STRUCTURE_KINDS = ("wall", "platform", "field", "stair", "bridge", "gap")
 # Raised things you stand on top of (and jump up onto).
 RAISED_KINDS = ("platform", "stair")
+# The parked car's cooling ticks, from right beside you to far away.
+PARKED_STAGES = tuple(f"car_cooling_{stage}" for stage in range(6))
+# Car ride phases in which the car is moving.
+CAR_MOVING_PHASES = ("accelerating", "riding", "braking")
 # Things that get a "jump now" double beep.
 JUMP_CUE_KINDS = ("wall", "platform", "stair")
 # Whole sections: while one is around, nothing else appears.
@@ -258,6 +262,9 @@ HELP_TEXT = (
     "A high double chime is energy, a low heartbeat chime is an extra life, "
     "a rising whoop is a rocket, and three quick dings are a multiplier, which "
     "doubles your next 10 power-ups. "
+    "V calls a car, but only while you're standing still at speed 0. You walk up "
+    "to it, it starts, and it drives you at high speed for 30 seconds, steered by "
+    "autopilot, collecting five pickups. A two-tone bell horn is a car power-up. "
     "C turns computer autopilot on or off. The computer steers for you, and "
     "you still control your speed with W and S. "
     "Control stops speech. Press Escape twice to return to the main menu."
@@ -317,6 +324,15 @@ class Game:
         self.rocket_launched_at = 0.0
         self.rocket_flights = 0
         self.rocket_boosts = 0
+
+        # Cars. A ride is a fixed run of phases, from walking up to the
+        # car to getting back out (see _tick_car). car holds the ride
+        # in progress; parked is the car you got out of, ticking as it
+        # cools and fading away behind you as you run off.
+        self.vehicles = config.START_VEHICLES
+        self.car = None
+        self.parked = None
+        self.car_rides = 0
 
         # The multiplier power-up: power-ups collected while
         # multiplier_left > 0 count multiplier times over.
@@ -438,6 +454,24 @@ class Game:
         return self.time < self.safe_until
 
     @property
+    def driving(self):
+        """
+        True while the car is moving under you: pulling away, riding,
+        or slowing down.
+        """
+
+        return self.car is not None and self.car["phase"] in CAR_MOVING_PHASES
+
+    @property
+    def invincible(self):
+        """
+        Nothing can hurt you while you're safe after a crash, or at
+        any point while you're with your car.
+        """
+
+        return self.safe or self.car is not None
+
+    @property
     def cap(self):
         return speed_cap(self.energy)
 
@@ -479,7 +513,8 @@ class Game:
         talking thirty times a second.
         """
 
-        if self.over:
+        if self.over or self.car is not None:
+            # The car moves you; your own legs are resting.
             return
 
         if delta > 0:
@@ -513,7 +548,7 @@ class Game:
         self.speed_changed_at = self.time
 
     def jump(self):
-        if self.over:
+        if self.over or self.car is not None:
             return
         if self.rocketing:
             self._boost_rocket()
@@ -563,7 +598,9 @@ class Game:
         if self.over:
             return
 
-        if self.rocketing:
+        if self.car is not None:
+            text = "Not while you're in the car. " + self._rockets_text()
+        elif self.rocketing:
             left = max(0, math.ceil(self.land_at - self.time))
             text = f"Rocket flying, {_plural(left, 'second')} left."
         elif not self.airborne:
@@ -670,6 +707,389 @@ class Game:
             replace=True,
         )
 
+    # --------------------------------------------------------------
+    # Cars
+    # --------------------------------------------------------------
+
+    def _cars_text(self):
+        if self.vehicles <= 0:
+            return "No cars."
+        return f"{_plural(self.vehicles, 'car')}."
+
+    def press_vehicle(self):
+        """
+        The V key. Standing still with a car to spare, it calls one: the
+        car parks 30 squares ahead and you walk up to it. Otherwise it
+        tells you what you need.
+        """
+
+        if self.over:
+            return
+
+        if self.car is not None:
+            text = "You're with your car. " + self._cars_text()
+        elif self.vehicles <= 0:
+            self.sounds.play("speed_blocked")
+            text = "No cars left. Look for car power-ups."
+        elif self.rocketing or self.airborne:
+            text = "Not while you're in the air. " + self._cars_text()
+        elif self.speed > 0:
+            text = (
+                "Stop first. A car only comes when you're standing still. "
+                + self._cars_text()
+            )
+        elif self.on_platform is not None or self._bridge_here() is not None:
+            text = "There's no room for a car up here. " + self._cars_text()
+        else:
+            self._call_car()
+            return
+
+        self.speech.say(text, key="car", priority=HIGH, replace=True)
+
+    def _call_car(self):
+        self.vehicles -= 1
+        self.car_rides += 1
+        self._stop_parked()
+
+        # Like a rocket launch, the road is cleared for the ride.
+        self.things.clear()
+        self.on_platform = None
+
+        fx, fy = self.forward
+        self.car = {
+            "phase": "walkup",
+            "since": self.time,
+            "x": self.x + fx * config.CAR_DISTANCE,
+            "y": self.y + fy * config.CAR_DISTANCE,
+            "speed": 0.0,
+            "events": [],
+            "engine": None,
+            "tires": None,
+            "tire_texture": None,
+            "cabin": None,
+            "pickups": [],
+            "collected": [],
+            "ride_start": None,
+            "duck_until": 0.0,
+        }
+        self.step_timer = 0.0
+        self.sounds.play_footstep(config.CAR_WALK_SPEED, self.surface)
+        # The key fob chirps from the car, so you can hear where it is.
+        self.sounds.play("car_chirp")
+        self.speech.say(
+            f"Car! It's {round(config.CAR_DISTANCE)} squares ahead. Walking to it. "
+            f"{_plural(self.vehicles, 'car')} left.",
+            key="car",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def _car_top_speed(self):
+        return velocity(config.MAX_SPEED) * config.CAR_SPEED_MULTIPLIER
+
+    def _car_velocity(self):
+        """
+        How fast the car (or your walk up to it) moves you, in squares
+        per second.
+        """
+
+        if self.car["phase"] == "walkup":
+            return velocity(config.CAR_WALK_SPEED)
+        return self.car["speed"]
+
+    def _car_phase(self, phase):
+        self.car["phase"] = phase
+        self.car["since"] = self.time
+
+    def _car_later(self, seconds, action):
+        self.car["events"].append((self.time + seconds, action))
+
+    def _car_engine(self, name, loop=False, fade_out=300, fade_in=0):
+        """
+        Swap the engine sound: fade the old one out, start the new one.
+        """
+
+        car = self.car
+        self.sounds.fade_channel(car["engine"], fade_out)
+        car["engine"] = self.sounds.play(
+            name, volume=0.9, loops=-1 if loop else 0, fade_ms=fade_in
+        )
+
+    def _tick_car(self, dt):
+        """
+        Run the car ride, phase by phase:
+
+            walkup        you walk up to the parked car
+            boarding      door opens, door closes, the key turns
+            warmup        the engine idles for 5 seconds
+            accelerating  the car pulls away up to top speed
+            riding        30 seconds at top speed, five pickups
+            braking       the car slows to a stop
+            idling        the engine idles for 5 seconds
+            shutoff       the engine stops, then you get out
+        """
+
+        car = self.car
+        if car is None:
+            self._tick_parked()
+            return
+
+        due = [e for e in car["events"] if e[0] <= self.time]
+        car["events"] = [e for e in car["events"] if e[0] > self.time]
+        for _, action in due:
+            action()
+            if self.car is None:
+                return
+
+        phase = car["phase"]
+        elapsed = self.time - car["since"]
+        top = self._car_top_speed()
+
+        if phase == "walkup":
+            ahead, _, _ = self.relative_point(car["x"], car["y"])
+            if ahead <= 0.3:
+                self.x, self.y = car["x"], car["y"]
+                self._car_board()
+        elif phase == "accelerating":
+            u = min(1.0, elapsed / config.CAR_ACCEL_SECONDS)
+            car["speed"] = top * u * u * (3 - 2 * u)
+            if u >= 1.0:
+                self._car_ride()
+        elif phase == "riding":
+            if elapsed >= config.CAR_RIDE_SECONDS:
+                self._car_brake()
+            else:
+                self._car_pickups()
+        elif phase == "braking":
+            u = min(1.0, elapsed / config.CAR_BRAKE_SECONDS)
+            car["speed"] = top * (1 - u * u * (3 - 2 * u))
+            self._car_pickups()
+            if u >= 1.0:
+                self._car_stop()
+
+        self._car_audio()
+        self._car_passbys()
+
+    def _car_board(self):
+        self._car_phase("boarding")
+        self.sounds.play("car_door_open", pan=-0.3)
+        self._car_later(config.CAR_DOOR_SECONDS, self._car_door_shut)
+        key = config.CAR_DOOR_SECONDS + config.CAR_KEY_SECONDS
+        self._car_later(key, lambda: self.sounds.play("car_ignition"))
+        self._car_later(key + config.CAR_CRANK_SECONDS, self._car_started)
+
+    def _car_door_shut(self):
+        self.sounds.play("car_door_close", pan=-0.3)
+        # Inside now: the cabin's quiet room tone.
+        self.car["cabin"] = self.sounds.play(
+            "car_cabin", volume=0.3, loops=-1, fade_ms=400
+        )
+
+    def _car_started(self):
+        self._car_phase("warmup")
+        # The ignition's own tail settles into idle; the loop takes over.
+        self._car_engine("car_idle", loop=True, fade_in=600)
+        self._car_later(config.CAR_WARMUP_SECONDS, self._car_pull_away)
+
+    def _car_pull_away(self):
+        self._car_phase("accelerating")
+        self._car_engine("car_accelerate", fade_out=250)
+        self._car_tires(self.ground)
+        self.speech.say("Hold on!", key="car", priority=HIGH, replace=True)
+
+    def _car_ride(self):
+        car = self.car
+        self._car_phase("riding")
+        car["speed"] = self._car_top_speed()
+        car["ride_start"] = self.time
+        self._car_engine("car_cruise", loop=True, fade_out=200, fade_in=150)
+
+        # One pickup collected at a random moment inside each slot of
+        # the ride. Each appears a moment before the car reaches it.
+        slot = config.CAR_RIDE_SECONDS / config.CAR_PICKUPS
+        car["pickups"] = []
+        for k in range(config.CAR_PICKUPS):
+            reach_at = self.time + slot * k + self.rng.uniform(0.3, slot - 0.3)
+            show_at = max(self.time, reach_at - config.CAR_PICKUP_LEAD)
+            car["pickups"].append((show_at, reach_at))
+
+        self.speech.say(
+            f"Top speed! {round(config.CAR_RIDE_SECONDS)} second ride. Autopilot is "
+            "driving, and nothing can hurt you.",
+            key="car",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def _car_pickups(self):
+        """
+        Put each scheduled pickup on the road, straight ahead, exactly
+        where the car will be when it's due. Anything the car somehow
+        misses, it scoops up anyway as it passes: it's a wide car.
+        """
+
+        car = self.car
+        waiting = []
+        for show_at, reach_at in car["pickups"]:
+            if self.time < show_at:
+                waiting.append((show_at, reach_at))
+                continue
+            ahead = car["speed"] * max(0.0, reach_at - self.time)
+            fx, fy = self.forward
+            x, y = self.x + fx * ahead, self.y + fy * ahead
+            # Clear any obstacle sitting on it.
+            self.things = [
+                t
+                for t in self.things
+                if not (t.is_obstacle and math.hypot(t.x - x, t.y - y) < 8.0)
+            ]
+            kinds, weights = zip(*config.CAR_PICKUP_KINDS, strict=True)
+            kind = self.rng.choices(kinds, weights)[0]
+            pickup = Thing(kind, x, y, born=self.time - config.FADE_IN_SECONDS)
+            pickup.next_ping = self.time
+            pickup.extra["car"] = True
+            self.things.append(pickup)
+        car["pickups"] = waiting
+
+        for thing in list(self.things):
+            if thing.extra.get("car") and self.relative(thing)[0] < 0:
+                self._collect(thing)
+
+    def _car_brake(self):
+        self._car_phase("braking")
+        self._car_engine("car_decelerate", fade_out=250)
+        self.speech.say(
+            "Ride over. Slowing down.", key="car", priority=HIGH, replace=True
+        )
+
+    def _car_stop(self):
+        car = self.car
+        self._car_phase("idling")
+        car["speed"] = 0.0
+        self._car_engine("car_idle", loop=True, fade_out=300, fade_in=300)
+        self.sounds.fade_channel(car["tires"], 400)
+        car["tires"] = car["tire_texture"] = None
+        self._car_later(config.CAR_IDLE_SECONDS, self._car_shutoff)
+
+    def _car_shutoff(self):
+        self._car_phase("shutoff")
+        self._car_engine("car_shutoff", fade_out=150)
+        self._car_later(config.CAR_SHUTOFF_SECONDS, self._car_open_to_leave)
+
+    def _car_open_to_leave(self):
+        self.sounds.play("car_door_open", pan=-0.3)
+        self.sounds.fade_channel(self.car["cabin"], 500)
+        self.car["cabin"] = None
+        self._car_later(config.CAR_DOOR_SECONDS, self._car_leave)
+
+    def _car_leave(self):
+        """
+        Out of the car. You're standing just in front of it, so it's
+        behind you, ticking as its engine cools.
+        """
+
+        car, self.car = self.car, None
+        self.sounds.play("car_door_close", pan=-0.2, volume=0.8)
+        self.sounds.fade_channel(car["engine"], 200)
+        fx, fy = self.forward
+        self.parked = {"x": self.x - fx * 3.0, "y": self.y - fy * 3.0}
+        self.parked.update(stage=None, channel=None)
+        self.step_timer = 0.0
+        self.speech.say(
+            "Engine off. The car is behind you. Press W to run.",
+            key="car",
+            priority=HIGH,
+            replace=True,
+        )
+
+    def _car_tires(self, texture):
+        """
+        Start the tyre noise for a ground texture, crossfading from the
+        old one.
+        """
+
+        car = self.car
+        self.sounds.fade_channel(car["tires"], 400)
+        car["tires"] = self.sounds.play(
+            f"tire_{texture}", volume=0.0, loops=-1, fade_ms=400
+        )
+        car["tire_texture"] = texture
+
+    def _car_audio(self):
+        """
+        Engine, tyres, and cabin follow the car's speed. Collecting a
+        pickup ducks them for a moment so its chime rings out.
+        """
+
+        car = self.car
+        frac = car["speed"] / self._car_top_speed()
+        duck = 0.55 if self.time < car["duck_until"] else 1.0
+        self.sounds.set_pan(car["engine"], 0.0, 0.9 * duck)
+        if car["tire_texture"] is not None:
+            if self.ground != car["tire_texture"]:
+                self._car_tires(self.ground)
+            self.sounds.set_pan(car["tires"], 0.0, 0.85 * frac**0.8 * duck)
+        self.sounds.set_pan(car["cabin"], 0.0, (0.3 + 0.5 * frac) * duck)
+
+    def _car_passbys(self):
+        """
+        Obstacles rushing past: each one whooshes by with a Doppler
+        drop, swinging from in front, past your side, to behind you.
+        """
+
+        if not self.driving:
+            return
+        lead = self.car["speed"] * 0.3
+        for thing in self.things:
+            if not thing.is_obstacle:
+                continue
+            ahead, side, dist = self.relative(thing)
+            pan = side / dist if dist > 0.01 else 0.0
+            channel = thing.extra.get("passby")
+            if channel is None:
+                if (
+                    not thing.extra.get("passed")
+                    and 0 < ahead <= lead
+                    and abs(side) < 30
+                ):
+                    thing.extra["passed"] = True
+                    volume = 1.0 / (1.0 + abs(side) / 8.0)
+                    thing.extra["passby_volume"] = volume
+                    thing.extra["passby"] = self.sounds.play("car_passby", pan, volume)
+            else:
+                self.sounds.set_pan(channel, pan, thing.extra["passby_volume"])
+
+    def _tick_parked(self):
+        """
+        The car you left behind: its cooling engine ticks where it
+        stands, and as you run off it fades into the distance, a little
+        lower, duller, and quieter, until it's gone.
+        """
+
+        p = self.parked
+        if p is None:
+            return
+        _, side, dist = self.relative_point(p["x"], p["y"])
+        if dist >= config.CAR_FADE_DISTANCE:
+            self._stop_parked()
+            return
+        stages = len(PARKED_STAGES)
+        stage = min(stages - 1, int(dist / config.CAR_FADE_DISTANCE * stages))
+        if stage != p["stage"]:
+            self.sounds.fade_channel(p["channel"], 300)
+            p["channel"] = self.sounds.play(
+                PARKED_STAGES[stage], volume=0.0, loops=-1, fade_ms=300
+            )
+            p["stage"] = stage
+        volume = 0.8 * (1.0 - dist / config.CAR_FADE_DISTANCE) ** 1.5
+        pan = side / dist if dist > 0.01 else 0.0
+        self.sounds.set_pan(p["channel"], pan, volume)
+
+    def _stop_parked(self):
+        if self.parked is not None:
+            self.sounds.fade_channel(self.parked["channel"], 500)
+            self.parked = None
+
     def speak_help(self):
         self.speech.say(HELP_TEXT, key="help", priority=NORMAL, replace=True)
 
@@ -712,7 +1132,7 @@ class Game:
         your current path costs a little so it doesn't zig-zag.
         """
 
-        if self.speed <= 0 or self.rocketing:
+        if (self.speed <= 0 and not self.driving) or self.rocketing:
             return 0
 
         lookahead = max(self.hearing_distance, 1.0)
@@ -808,6 +1228,8 @@ class Game:
                 value = 30.0
                 if thing.kind == "energy" and self.energy < config.TIRED_ENERGY:
                     value = 60.0
+                if thing.extra.get("car"):
+                    value = 200.0  # the car's pickups are a sure thing
                 score += value * (1.0 + closeness)
 
         # Prefer running straight, and prefer sticking with the last plan.
@@ -823,7 +1245,7 @@ class Game:
         too close to steer around.
         """
 
-        if self.airborne or self.safe:
+        if self.airborne or self.invincible:
             return
         reach = velocity(self.speed) * config.AUTOPILOT_JUMP_SECONDS + 2.0
         for thing, ahead, side, _ in seen:
@@ -849,16 +1271,19 @@ class Game:
             return
 
         self.time += dt
-        if self.speed > 0 or self.airborne:
+        if self.speed > 0 or self.airborne or self.driving:
             self.run_time += dt
         self._check_level()
 
         # On autopilot the computer steers, but holding A or D still
-        # nudges you yourself.
-        if self.autopilot and not turn:
+        # nudges you yourself. In a car, autopilot always drives.
+        if self.car is not None:
+            turn = self._autopilot_turn() if self.driving else 0
+        elif self.autopilot and not turn:
             turn = self._autopilot_turn()
 
         self._announce_speed()
+        self._tick_car(dt)
         self._turn(dt, turn)
         self._move(dt)
         if self.over:
@@ -1031,7 +1456,7 @@ class Game:
         self.speech.say(text, key="speed", replace=True, max_age=3.0)
 
     def _turn(self, dt, turn):
-        if not turn or self.speed <= 0:
+        if not turn or (self.speed <= 0 and not self.driving):
             return
         amount = config.TURN_RATE * dt
         self.heading = (self.heading + turn * amount) % 360.0
@@ -1043,12 +1468,15 @@ class Game:
     def _move(self, dt):
         if self.airborne:
             speed = self.jump_velocity
+        elif self.car is not None:
+            speed = self._car_velocity()
         else:
             speed = velocity(self.speed)
 
         # Hearing distance follows your speed smoothly, over about a
         # second, so the world doesn't lurch when you change speed.
-        target = max(velocity(1), velocity(self.speed))
+        own = speed if self.car is not None else velocity(self.speed)
+        target = max(velocity(1), own)
         self.smoothed_velocity += (target - self.smoothed_velocity) * min(1.0, dt)
 
         x0, y0 = self.x, self.y
@@ -1089,16 +1517,27 @@ class Game:
                     self._mount(platform)
                 else:
                     self.sounds.play_landing(self.surface)
-        elif self.speed > 0:
+        elif self._step_level() > 0:
+            level = self._step_level()
             self.step_timer += dt
-            interval = step_interval(self.speed)
+            interval = step_interval(level)
             if self.step_timer >= interval:
                 self.step_timer -= interval
                 self.step_timer = min(self.step_timer, interval)
-                self.sounds.play_footstep(self.speed, self.surface)
+                self.sounds.play_footstep(level, self.surface)
 
         if not self.rocketing:
             self._stay_on_platform()
+
+    def _step_level(self):
+        """
+        The speed your feet are going at: your own speed, the walk up
+        to a car, or nothing while the car carries you.
+        """
+
+        if self.car is None:
+            return self.speed
+        return config.CAR_WALK_SPEED if self.car["phase"] == "walkup" else 0
 
     # --------------------------------------------------------------
     # Platforms
@@ -1206,7 +1645,7 @@ class Game:
         a different texture. Nothing is said: you hear it in your feet.
         """
 
-        if self.speed <= 0 and not self.airborne:
+        if self.speed <= 0 and not self.airborne and not self.driving:
             return
         self.ground_clock += dt
         if self.ground_clock < self.next_ground_change:
@@ -1299,11 +1738,15 @@ class Game:
                         thing.cleared = True
                         self.obstacles_jumped += 1
                         self.sounds.play("obstacle_cleared")
-                elif not self.safe and not thing.cleared:
+                elif not self.invincible and not thing.cleared:
                     self._lose_life("obstacle", thing)
                     return
-            elif thing.is_powerup and gap <= config.POWERUP_COLLECT_RADIUS:
-                self._collect(thing)
+            elif thing.is_powerup:
+                reach = config.POWERUP_COLLECT_RADIUS
+                if self.driving:
+                    reach = config.CAR_COLLECT_RADIUS
+                if gap <= reach:
+                    self._collect(thing)
 
     def _check_structure(self, thing, x0, y0):
         """
@@ -1367,6 +1810,13 @@ class Game:
     def _collect(self, thing):
         self.things.remove(thing)
         self.powerups_collected += 1
+        if self.car is not None:
+            # Duck the engine so the pickup's chime cuts through.
+            self.car["duck_until"] = self.time + 0.6
+            if thing.extra.get("car") and self.car["ride_start"] is not None:
+                self.car["collected"].append(
+                    (thing.kind, self.time - self.car["ride_start"])
+                )
 
         if thing.kind == "multiplier":
             self._collect_multiplier()
@@ -1388,6 +1838,14 @@ class Game:
             self.sounds.play("rocket_collect")
             got = "A rocket" if times == 1 else f"{times} rockets"
             text = f"{boost}{got}! You have {_plural(self.rockets, 'rocket')}."
+        elif thing.kind == "vehicle":
+            self.vehicles += times
+            self.sounds.play("vehicle_collect")
+            got = "A car" if times == 1 else f"{times} cars"
+            text = (
+                f"{boost}{got}! You have {_plural(self.vehicles, 'car')}. "
+                "Stop and press V to drive."
+            )
         else:
             text = boost + self._collect_lives(times)
 
@@ -1565,6 +2023,8 @@ class Game:
 
     def _game_over(self, cause, crashed):
         self.over = True
+        self.car = None
+        self.parked = None
         self.game_over_reason = cause
         self.sounds.stop_all()
         self.sounds.play("obstacle_hit" if crashed else "energy_out")
@@ -1613,6 +2073,11 @@ class Game:
         return thing
 
     def _spawn(self):
+        if self.car is not None:
+            # In the car, only plain obstacles appear, to rush past.
+            if self.driving:
+                self._spawn_car_obstacles()
+            return
         if (self.speed <= 0 and not self.airborne) or self.rocketing:
             return
 
@@ -1654,6 +2119,15 @@ class Game:
             # Power-ups sit a little closer than obstacles, so the two
             # rarely arrive at the same moment.
             self._place(kind, spawn_ahead * 0.9, side)
+
+    def _spawn_car_obstacles(self):
+        v = max(velocity(1), self.car["speed"])
+        reach = max(self.smoothed_velocity, v) * config.HEARING_SECONDS
+        reach = max(
+            config.MIN_HEARING_DISTANCE, min(config.MAX_HEARING_DISTANCE, reach)
+        )
+        if self.distance >= self.next_obstacle_at:
+            self._spawn_obstacle(v, reach * config.SPAWN_FRACTION, self._difficulty())
 
     @staticmethod
     def _lerp_range(easy, hard, d):
@@ -1874,6 +2348,7 @@ class Game:
             ("life", config.EXTRA_LIFE_CHANCE),
             ("rocket", config.ROCKET_CHANCE),
             ("multiplier", config.MULTIPLIER_CHANCE),
+            ("vehicle", config.VEHICLE_CHANCE),
         ]
         if self.energy < 40:
             # You probably need energy more.
@@ -1977,6 +2452,9 @@ class Game:
             sound = thing.kind
             if thing.kind == "stair":
                 sound = f"stair_{thing.extra['step']}"
+            elif thing.extra.get("car"):
+                # Car pickups ring above the engine, dead centre.
+                sound, pan, behind = f"car_{thing.kind}", 0.0, False
             self.sounds.play_object(sound, pan, volume, behind)
 
             if thing.kind in ("obstacle", "wall"):
@@ -2073,6 +2551,8 @@ def run_game(app):
                 game.press_rocket()
             elif key == pygame.K_c:
                 game.toggle_autopilot()
+            elif key == pygame.K_v:
+                game.press_vehicle()
             elif key == pygame.K_F1:
                 game.speak_help()
 

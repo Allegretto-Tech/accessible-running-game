@@ -30,6 +30,7 @@ OBJECT_KINDS = (
     "life",
     "rocket",
     "multiplier",
+    "vehicle",
     "wall",
     "platform",
     "field",
@@ -105,6 +106,19 @@ class SoundBank:
             "platform_edge": synth.platform_edge,
             "platform_drop": synth.platform_drop,
             "platform_fall": synth.platform_fall,
+            "vehicle": synth.vehicle_ping,
+            "vehicle_collect": synth.vehicle_collect,
+            "car_chirp": synth.car_chirp,
+            "car_door_open": synth.car_door_open,
+            "car_door_close": synth.car_door_close,
+            "car_ignition": synth.car_ignition,
+            "car_idle": synth.car_idle,
+            "car_accelerate": synth.car_accelerate,
+            "car_cruise": synth.car_cruise,
+            "car_decelerate": synth.car_decelerate,
+            "car_shutoff": synth.car_shutoff,
+            "car_cabin": synth.car_cabin,
+            "car_passby": synth.car_passby,
             "bridge": synth.bridge_ping,
             "gap": synth.gap_ping,
             "bridge_enter": synth.bridge_enter,
@@ -134,6 +148,13 @@ class SoundBank:
         }
 
         waves = {name: recipe() for name, recipe in recipes.items()}
+
+        for texture in config.GROUND_TEXTURES:
+            waves[f"tire_{texture}"] = synth.tire_loop(texture)
+        for stage in range(synth.CAR_COOLING_STAGES):
+            waves[f"car_cooling_{stage}"] = synth.car_cooling(stage)
+        for kind, _ in config.CAR_PICKUP_KINDS:
+            waves[f"car_{kind}"] = synth.car_pickup_ping(kind)
 
         for i in range(STAIR_PITCHES):
             waves[f"stair_{i}"] = synth.stair_ping(i)

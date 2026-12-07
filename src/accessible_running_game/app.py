@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 
 import pygame
 
-from . import game, sounds
+from . import config, game, sounds
 from .speech import (
     HIGH,
     PITCH_RANGE,
@@ -83,6 +83,8 @@ class App:
         flags = []
         if g.autopilot:
             flags.append("autopilot")
+        if g.car is not None:
+            flags.append(f"car: {g.car['phase']}")
         if g.rocketing:
             flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
         elif g.airborne:
@@ -101,7 +103,7 @@ class App:
             flags.append("safe")
         self.show_text(
             f"Speed {g.speed} (top {g.cap})   Energy {round(g.energy)}%   "
-            f"Lives {g.lives}   Rockets {g.rockets}",
+            f"Lives {g.lives}   Rockets {g.rockets}   Cars {g.vehicles}",
             f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg   "
             f"Time {int(g.time) // 60}:{int(g.time) % 60:02d}   Level {g.level}",
             ", ".join(flags),
@@ -260,6 +262,36 @@ def _sound_items(app):
 
         return play
 
+    def car_start():
+        def play():
+            s.play("car_door_open", pan=-0.3)
+            _wait(app, config.CAR_DOOR_SECONDS)
+            s.play("car_door_close", pan=-0.3)
+            _wait(app, config.CAR_KEY_SECONDS)
+            s.play("car_ignition")
+
+        return play
+
+    def car_cruise():
+        playing = []
+
+        def play():
+            if playing and playing[0] is not None and playing[0].get_busy():
+                for channel in playing:
+                    s.stop_channel(channel)
+                playing.clear()
+                return
+            playing.clear()
+            playing.extend(
+                (
+                    s.play("car_cruise", volume=0.9, loops=-1),
+                    s.play("tire_default", volume=0.85, loops=-1),
+                    s.play("car_cabin", volume=0.8, loops=-1),
+                )
+            )
+
+        return play
+
     def stair_climb():
         def play():
             for i in range(sounds.STAIR_PITCHES):
@@ -363,6 +395,79 @@ def _sound_items(app):
             "A smooth upward whoop with a tap at the top. Run into it for one more "
             "rocket.",
             obj("rocket", 0.0),
+        ),
+        (
+            "Car power-up",
+            "A friendly two-tone bell horn, bee-boo. Run into it for one more car.",
+            obj("vehicle", 0.0),
+        ),
+        (
+            "Car collected",
+            "A quick engine rev and a bright chime. You got a car.",
+            lambda: s.play("vehicle_collect"),
+        ),
+        (
+            "Calling a car",
+            "V while you're standing still. The key fob chirps from where the car is "
+            "parked, 30 squares ahead. You walk up to it.",
+            lambda: s.play("car_chirp"),
+        ),
+        (
+            "Getting in",
+            "The door opens, then closes, then the key turns, the starter chugs, and "
+            "the engine catches.",
+            car_start(),
+        ),
+        (
+            "Engine idling",
+            "The engine ticking over while you wait, before you pull away and after "
+            "you stop. Press Enter again to stop it.",
+            _toggle(s, "car_idle"),
+        ),
+        (
+            "Pulling away",
+            "The car revs up through three gears to top speed. Press Enter again to "
+            "stop it early.",
+            _toggle(s, "car_accelerate"),
+        ),
+        (
+            "Top speed",
+            "The engine at top speed, with the tires rolling over gravel and the "
+            "muffled hum of the cabin. Press Enter again to stop it.",
+            car_cruise(),
+        ),
+        (
+            "Obstacle rushing past on your left",
+            "In the car, obstacles whoosh past, dropping in pitch as they go by.",
+            lambda: s.play("car_passby", pan=-0.7),
+        ),
+        (
+            "Obstacle rushing past on your right",
+            "The same whoosh on the other side.",
+            lambda: s.play("car_passby", pan=0.7),
+        ),
+        (
+            "Car pickups",
+            "The car collects five pickups on every ride. In the car their pings "
+            "ring higher, above the engine: energy, then an extra life, then a "
+            "multiplier.",
+            fanfare("car_energy", "car_life", "car_multiplier"),
+        ),
+        (
+            "Car slowing down",
+            "The ride is over and the car slows to a stop.",
+            _toggle(s, "car_decelerate"),
+        ),
+        (
+            "Engine off",
+            "The engine shudders to a stop and the key clicks back.",
+            lambda: s.play("car_shutoff"),
+        ),
+        (
+            "Parked car",
+            "Hot metal ticking as the engine cools, behind you after you get out. It "
+            "fades away as you run off. Press Enter again to stop it.",
+            _toggle(s, "car_cooling_0"),
         ),
         (
             "Multiplier power-up",
@@ -768,11 +873,21 @@ HOW_TO_PLAY = (
     "new texture, like rocks, wood, metal, tile, grass, or concrete, and back to "
     "the gravel path you started on. Nothing is said, but your footsteps change. "
     "Platforms, stairs, and bridges are always wooden. "
+    "Car power-ups sound like a friendly two-tone bell horn, and you start with "
+    "one car. To drive, stand still at speed 0 and press V. A key fob chirps "
+    "from the car, parked 30 squares ahead, and you walk up to it. The door opens "
+    "and closes, the engine starts, and 5 seconds later the car pulls away up to "
+    "twice your top running speed. Then you get a 30 second ride where autopilot "
+    "drives and nothing can hurt you. Obstacles rush past, and the car scoops up "
+    "five pickups along the way: energy, extra lives, or multipliers. Then the car "
+    "slows, idles, and shuts off, and you get out. It ticks behind you as its "
+    "engine cools, fading away as you run off. "
     "Press C to turn on computer autopilot. The computer steers around obstacles "
     "and toward power-ups for you, while you keep control of your speed. It's "
     "great for hearing how the game plays before you try it yourself. Press C "
     "again to take back control. "
     "In the game, press E for energy, L for lives, T for time, R for rockets, "
+    "V for cars, "
     "and F1 for help. "
     "Press Escape to go back to the menu."
 )

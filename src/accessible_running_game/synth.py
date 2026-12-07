@@ -1304,3 +1304,464 @@ def bridge_edge():
     t = _time(0.13)
     tone = _sweep(880, 660, t) + 0.25 * _sweep(1760, 1320, t)
     return _finish(tone * _env(t, 14, 0.004), 0.35)
+
+
+# ==================================================================
+# Cars
+# ==================================================================
+#
+# The engine is modelled as a stream of cylinder firings: a firing
+# rate in Hz (26 at idle, 95 at top speed), harmonics of that rate for
+# the engine's note, and low rumbling noise that pulses with each
+# firing. Every engine piece (ignition, idle, pulling away, cruising,
+# slowing, shutting off) is scaled by the same reference, so one hands
+# over to the next without any jump in volume.
+
+CAR_IDLE_HZ = 26.0
+CAR_CRUISE_HZ = 95.0
+ENGINE_PEAK = 0.3
+
+
+def _wobble(duration, seed, hz=3.0):
+    """
+    Slow random drift between about -1 and 1, for engine unevenness.
+    """
+
+    drift = _filter(_noise(duration, seed), "lowpass", hz, order=2)
+    peak = np.max(np.abs(drift))
+    return drift / peak if peak > 0 else drift
+
+
+def _engine(freqs, seed, load=1.0):
+    """
+    Raw engine sound from a firing rate per sample. load (a number or
+    an array) is how hard it's working: more load, more growl.
+    """
+
+    n = len(freqs)
+    phase = 2 * np.pi * np.cumsum(freqs) / SR
+    pulse = (0.5 + 0.5 * np.cos(phase)) ** 4
+    rumble = _filter(_noise(n / SR, seed)[:n], "lowpass", 500)
+    tone = (
+        0.6 * np.sin(phase)
+        + 0.35 * np.sin(2 * phase)
+        + 0.25 * np.sin(0.5 * phase)
+        + 0.12 * np.sin(3 * phase)
+    )
+    growl = rumble * pulse * 2.5 * (0.4 + 0.6 * np.asarray(load))
+    return _filter(tone * (0.6 + 0.4 * pulse) + growl, "lowpass", 1600, order=2)
+
+
+def _ease(u):
+    return u * u * (3 - 2 * u)
+
+
+def _accel_curve(u):
+    """
+    Firing rate while pulling away: three gears, each revving up, with
+    a drop in revs at every gear change. u runs from 0 to 1.
+    """
+
+    gears = (
+        (0.0, 0.38, CAR_IDLE_HZ, 75.0),
+        (0.38, 0.7, 52.0, 88.0),
+        (0.7, 1.0, 68.0, CAR_CRUISE_HZ),
+    )
+    f = np.zeros_like(u)
+    load = np.ones_like(u)
+    for start, end, low, high in gears:
+        inside = (u >= start) & (u <= end)
+        local = (u[inside] - start) / (end - start)
+        f[inside] = low + (high - low) * local**0.8
+        if start > 0:
+            # A quick lift off the throttle at each gear change.
+            gap = np.clip(np.abs(u - start) / 0.012, 0, 1)
+            load = np.minimum(load, 0.3 + 0.7 * gap)
+    return f, load
+
+
+def _engine_raw():
+    """
+    Every engine piece, unscaled, keyed by name.
+    """
+
+    parts = {}
+
+    def idle(d):
+        return _engine(CAR_IDLE_HZ * (1 + 0.025 * _wobble(d, 1701)), 1700, 0.5)
+
+    def cruise(d):
+        return _engine(CAR_CRUISE_HZ * (1 + 0.01 * _wobble(d, 1711)), 1710, 0.8)
+
+    parts["idle"] = _loopable(idle, 4.0)
+    parts["cruise"] = _loopable(cruise, 4.0)
+
+    u = _time(config.CAR_ACCEL_SECONDS) / config.CAR_ACCEL_SECONDS
+    f, load = _accel_curve(u)
+    parts["accelerate"] = _engine(f, 1720, load)
+
+    u = _time(config.CAR_BRAKE_SECONDS) / config.CAR_BRAKE_SECONDS
+    f = CAR_IDLE_HZ + (CAR_CRUISE_HZ - CAR_IDLE_HZ) * (1 - u) ** 1.5
+    parts["decelerate"] = _engine(f, 1730, 0.3)
+
+    # The engine catching after the starter: a stumble up past idle,
+    # then settling down to it.
+    t = _time(0.9)
+    f = CAR_IDLE_HZ + 22 * np.exp(-(((t - 0.22) / 0.12) ** 2)) - 14 * np.exp(-t / 0.06)
+    catch = _engine(np.maximum(f, 8.0), 1740, 1.0)
+    parts["catch"] = catch * np.clip(t / 0.03, 0, 1)
+
+    # Shutting off: the firing slows to a stop and the engine shudders.
+    duration = 1.1
+    t = _time(duration)
+    u = t / duration
+    f = 6.0 + (CAR_IDLE_HZ - 6.0) * (1 - u) ** 0.7
+    parts["shutoff"] = _engine(f, 1750, 0.6) * (1 - u) ** 1.2
+    return parts
+
+
+_ENGINE_CACHE = {}
+
+
+def _engine_parts():
+    """
+    The engine pieces, all scaled by the cruising engine's peak so
+    they match each other, built once and shared.
+    """
+
+    if not _ENGINE_CACHE:
+        raw = _engine_raw()
+        scale = ENGINE_PEAK / np.max(np.abs(raw["cruise"]))
+        for name, wave in raw.items():
+            _ENGINE_CACHE[name] = np.clip(wave * scale, -0.95, 0.95)
+    return _ENGINE_CACHE
+
+
+def _engine_out(name, loop=False):
+    wave = _engine_parts()[name].copy()
+    if not loop:
+        fade = int(SR * 0.004)
+        wave[:fade] *= np.linspace(0, 1, fade)
+        wave[-fade:] *= np.linspace(1, 0, fade)
+    return wave.astype(np.float32)
+
+
+def car_idle():
+    """
+    The engine ticking over, looped: a low, slightly uneven putter.
+    """
+
+    return _engine_out("idle", loop=True)
+
+
+def car_cruise():
+    """
+    The engine at top speed, looped: a steady, busy drone.
+    """
+
+    return _engine_out("cruise", loop=True)
+
+
+def car_accelerate():
+    """
+    Pulling away: the engine revs up through three gears to top speed,
+    dipping at each gear change. Timed to last exactly as long as the
+    car takes to get up to speed.
+    """
+
+    return _engine_out("accelerate")
+
+
+def car_decelerate():
+    """
+    Slowing to a stop: off the throttle, the revs sink back to idle.
+    """
+
+    return _engine_out("decelerate")
+
+
+def car_ignition():
+    """
+    Turning the key: the starter motor whirs and chugs, then the engine
+    catches with a stumble and settles into idle.
+    """
+
+    crank = config.CAR_CRANK_SECONDS
+    t = _time(crank)
+    rate = 9.0 + 3.0 * t / crank  # compression strokes, speeding up
+    strokes = 0.55 + 0.45 * np.sin(2 * np.pi * np.cumsum(rate) / SR)
+    motor = signal.sawtooth(2 * np.pi * np.cumsum(150 + 40 * t / crank) / SR)
+    motor = _filter(motor, "lowpass", 900)
+    chug = _filter(_noise(crank, 1760), "lowpass", 300)
+    starter = (motor * 0.5 + chug * 2.0) * strokes
+    starter = starter / np.max(np.abs(starter)) * 0.22
+
+    catch = _engine_parts()["catch"]
+    total = crank + len(catch) / SR
+    wave = _at(starter, 0.0, total) + _at(catch, crank - 0.05, total)
+    return _finish(wave, min(0.42, np.max(np.abs(wave))))
+
+
+def car_shutoff():
+    """
+    Turning the engine off: the firing slows and stops with a last
+    shudder, then the key clicks back.
+    """
+
+    total = config.CAR_SHUTOFF_SECONDS
+    t = _time(0.15)
+    shudder = _filter(_noise(0.15, 1770), "lowpass", 200) * _env(t, 25)
+    t = _time(0.03)
+    click = _filter(_noise(0.03, 1771), "highpass", 2500) * _env(t, 250)
+    wave = (
+        _at(_engine_parts()["shutoff"], 0.0, total)
+        + _at(shudder, 1.0, total) * 0.12
+        + _at(click, 1.35, total) * 0.1
+    )
+    return _finish(wave, np.max(np.abs(wave)))
+
+
+def car_chirp():
+    """
+    The key fob: two short, bright chirps from wherever the car is
+    parked, so you can hear where to walk.
+    """
+
+    total = 0.32
+    t = _time(0.09)
+    chirp = (
+        np.sign(np.sin(2 * np.pi * 2600 * t)) * 0.3 + np.sin(2 * np.pi * 2600 * t)
+    ) * _env(t, 30, 0.004)
+    chirp = _filter(chirp, "lowpass", 5000)
+    return _finish(_at(chirp, 0.0, total) + _at(chirp, 0.15, total), 0.35)
+
+
+def car_door_open():
+    """
+    Opening a car door: the handle clacks, the latch pops, and the door
+    swings open with a soft creak of the hinge.
+    """
+
+    total = 0.6
+    t = _time(0.03)
+    clack = _filter(_noise(0.03, 1780), "bandpass", (1500, 6000)) * _env(t, 200)
+    t = _time(0.12)
+    pop = _sweep(160, 70, t) * _env(t, 30)
+    t = _time(0.35)
+    swing = _filter(_noise(0.35, 1781), "bandpass", (400, 1200)) * _swell(t)
+    swing += 0.2 * _sweep(520, 470, t) * _swell(t)
+    wave = (
+        _at(clack, 0.0, total)
+        + _at(pop, 0.06, total) * 0.8
+        + _at(swing, 0.12, total) * 0.4
+    )
+    return _finish(wave, 0.45)
+
+
+def car_door_close():
+    """
+    Shutting a car door: a solid, cushioned thunk with the latch
+    catching just after.
+    """
+
+    total = 0.4
+    t = _time(0.3)
+    thunk = (np.sin(2 * np.pi * 85 * t) + 0.5 * np.sin(2 * np.pi * 140 * t)) * _env(
+        t, 18
+    )
+    body = _filter(_noise(0.3, 1790), "lowpass", 600) * _env(t, 30)
+    t = _time(0.03)
+    latch = _filter(_noise(0.03, 1791), "bandpass", (2000, 6000)) * _env(t, 220)
+    wave = (
+        _at(thunk, 0.0, total)
+        + _at(body, 0.0, total) * 0.8
+        + _at(latch, 0.03, total) * 0.3
+    )
+    return _finish(wave, 0.5)
+
+
+def car_cabin():
+    """
+    Inside the car: the muffled roar of the road coming through the
+    floor, with a low boom from the cabin itself. Looped.
+    """
+
+    def make(d):
+        t = _time(d)
+        road = _filter(_noise(d, 1800), "lowpass", 450)
+        boom = _filter(_noise(d, 1801), "bandpass", (70, 150))
+        return (road + 0.5 * boom) * (0.85 + 0.15 * np.sin(2 * np.pi * 0.17 * t))
+
+    return _finish(_loopable(make, 6.0, overlap=1.0), 0.16)
+
+
+def _tire_layer(texture, d):
+    """
+    What a texture adds to the rolling roar of tires, at top speed.
+    """
+
+    t = _time(d)
+    n = len(t)
+    rng = np.random.default_rng(1810 + len(texture))
+
+    def specks(rate, band, seed):
+        """Random little impacts, like stones under the tread."""
+        hits = np.zeros(n)
+        count = int(rate * d)
+        hits[rng.integers(0, n, count)] = rng.uniform(0.3, 1.0, count)
+        return _filter(hits, "bandpass", band) * 6.0
+
+    def thumps(rate, hz=110):
+        """Regular bumps: planks, seams, or joints."""
+        phase = (t * rate) % 1.0
+        return np.sin(2 * np.pi * hz * phase / rate) * np.exp(-phase / rate * 40)
+
+    if texture == "default":
+        return specks(300, (1000, 5000), 1)
+    if texture == "rocks":
+        return specks(140, (700, 4000), 2) * 1.4 + 0.5 * _filter(
+            specks(8, (40, 200), 3), "lowpass", 200
+        )
+    if texture == "wood":
+        return thumps(18) * 0.6 + 0.4 * _filter(_noise(d, 1820), "bandpass", (200, 600))
+    if texture == "metal":
+        hum = np.sin(2 * np.pi * 420 * t) + 0.5 * np.sin(2 * np.pi * 840 * t)
+        return hum * (0.6 + 0.4 * np.sin(2 * np.pi * 30 * t)) * 0.25
+    if texture == "tile":
+        hiss = _filter(_noise(d, 1830), "bandpass", (2000, 6000)) * 0.5
+        return hiss + thumps(12, 900) * 0.25
+    if texture == "grass":
+        swish = _filter(_noise(d, 1840), "bandpass", (1500, 7000))
+        return swish * (0.6 + 0.4 * _wobble(d, 1841, 4.0))
+    # concrete: a steady roar with a thump-thump at every expansion joint.
+    roar = _filter(_noise(d, 1850), "bandpass", (200, 3000)) * 0.4
+    return roar + thumps(1.0, 70) * 0.8 + _at(thumps(1.0, 70), 0.12, d)[:n] * 0.6
+
+
+def tire_loop(texture):
+    """
+    The tires rolling over a ground texture at speed, looped. The game
+    turns it up and down with the car's speed.
+    """
+
+    def make(d):
+        roll = _filter(_noise(d, 1860), "lowpass", 900)
+        return roll * 0.8 + _tire_layer(texture, d) * 0.5
+
+    # Levelled by average loudness rather than peak, so crackly
+    # textures aren't quieter than smooth ones, with a soft limiter so
+    # no single crackle pokes out.
+    wave = _loopable(make, 4.0, overlap=0.5)
+    wave = wave / np.sqrt(np.mean(wave**2)) * 0.06
+    wave = 0.3 * np.tanh(wave / 0.3)
+    return wave.astype(np.float32)
+
+
+def car_passby():
+    """
+    An obstacle rushing past the car: a whoosh that's bright as it
+    comes at you and dull as it falls behind, with the obstacle's buzz
+    dropping in pitch as it passes (the Doppler effect, like a siren
+    going by). The moment of passing is 0.3 seconds in.
+    """
+
+    duration, at = 0.8, 0.3
+    t = _time(duration)
+    near = 1.0 / (1.0 + ((t - at) / 0.08) ** 2)
+    # Pitch slides from 15% high to 13% low right as it passes.
+    shift = 1.0 + 0.14 * -np.tanh((t - at) / 0.04) + 0.01
+    buzz = signal.sawtooth(2 * np.pi * np.cumsum(240 * shift) / SR)
+    buzz = _filter(buzz, "lowpass", 1800)
+    bright = _filter(_noise(duration, 1870), "bandpass", (800, 6000))
+    dark = _filter(_noise(duration, 1871), "lowpass", 900)
+    behind = np.clip((t - at) / 0.1 + 0.5, 0, 1)
+    air = bright * (1 - behind) + dark * behind
+    return _finish((air * 0.8 + buzz * 0.35) * near, 0.42)
+
+
+def car_cooling(stage):
+    """
+    A parked car whose engine was just switched off: the hot metal
+    ticks and pings as it cools, with a faint hiss. Looped. stage 0 is
+    right beside you; each stage after is heard from further away,
+    a little lower in pitch and duller, as the car fades behind you.
+    """
+
+    d = 5.0
+    t_len = len(_time(d))
+    rng = np.random.default_rng(1880)
+    wave = np.zeros(t_len)
+    for _ in range(9):
+        t = _time(0.06)
+        tick = np.sin(2 * np.pi * rng.uniform(2800, 4800) * t) * _env(t, 180)
+        tick += (
+            _filter(_noise(0.06, int(rng.integers(1890, 1990))), "highpass", 3000)
+            * _env(t, 400)
+            * 0.5
+        )
+        wave += _at(tick * rng.uniform(0.4, 1.0), rng.uniform(0.05, d - 0.2), d)
+    wave += _filter(_noise(d, 1995), "bandpass", (3000, 8000)) * 0.04
+
+    pitch = 1.0 - 0.015 * stage
+    x = np.arange(int(t_len / pitch)) * pitch
+    wave = np.interp(x, np.arange(t_len), wave)
+    cutoff = (8000, 5000, 3200, 2000, 1300, 900)[stage]
+    return _finish(_filter(wave, "lowpass", cutoff, order=2), 0.25)
+
+
+CAR_COOLING_STAGES = 6
+
+
+def vehicle_ping():
+    """
+    The car power-up: a friendly two-tone "bee-boo", like a car horn
+    made of bells, with a little wobble on each note.
+    """
+
+    total = 0.42
+
+    def note(low, high):
+        t = _time(0.16)
+        wob = 1 + 0.006 * np.sin(2 * np.pi * 6 * t)
+        tone = np.sin(2 * np.pi * np.cumsum(low * wob) / SR) + 0.8 * np.sin(
+            2 * np.pi * np.cumsum(high * wob) / SR
+        )
+        return tone * _env(t, 10, 0.006) * np.clip((0.16 - t) / 0.03, 0, 1)
+
+    wave = _at(note(880.0, 1108.7), 0.0, total) + _at(note(740.0, 932.3), 0.19, total)
+    return _finish(wave, 0.4)
+
+
+def vehicle_collect():
+    """
+    Grabbing a car: a quick engine rev, vroom, and a bright chime.
+    """
+
+    total = 0.9
+    t = _time(0.6)
+    f = 30 + 80 * np.exp(-(((t - 0.22) / 0.13) ** 2)) + 15 * t
+    rev = _engine(f, 1997, 1.0) * _swell(t)
+    rev = rev / np.max(np.abs(rev))
+    chime = _bell(1046.5, 0.35, 9, 0.25) + 0.7 * _bell(1318.5, 0.35, 9, 0.2)
+    wave = _at(rev, 0.0, total) * 0.6 + _at(chime, 0.5, total) * 0.6
+    return _finish(wave, 0.55)
+
+
+def _octave_up(wave):
+    return signal.resample_poly(wave, 1, 2)
+
+
+def car_pickup_ping(kind):
+    """
+    A pickup's ping while you're in the car: the usual power-up ping
+    with everything below 500 Hz taken out (and the low extra-life
+    heartbeat lifted an octave), so it rings out clearly above the
+    engine and the tires.
+    """
+
+    wave = {"energy": energy_ping, "life": life_ping, "multiplier": multiplier_ping}[
+        kind
+    ]()
+    if kind == "life":
+        wave = _octave_up(wave)
+    return _finish(_filter(wave, "highpass", 500, order=2), 0.45)

@@ -172,6 +172,47 @@ ROCKET_SPEED_MULTIPLIER = 4.0
 ROCKET_WARNING_SECONDS = 5.0
 
 # ------------------------------------------------------------------
+# Cars (the V key)
+# ------------------------------------------------------------------
+
+START_VEHICLES = 1
+# Chance that a power-up in the world is a car.
+VEHICLE_CHANCE = 0.06
+# Pressing V (only at speed 0) parks a car this many squares ahead,
+# and you walk up to it at this speed level.
+CAR_DISTANCE = 30.0
+CAR_WALK_SPEED = 5
+# Getting in: the door opens, closes this long after, then the key
+# turns this long after that. The engine catches CAR_CRANK_SECONDS
+# into the ignition sound.
+CAR_DOOR_SECONDS = 1.3
+CAR_KEY_SECONDS = 1.0
+CAR_CRANK_SECONDS = 1.1
+# The car pulls away this long after the engine starts...
+CAR_WARMUP_SECONDS = 5.0
+# ...reaches top speed over this long (through a few gear changes)...
+CAR_ACCEL_SECONDS = 6.0
+# ...at this many times your speed-30 running speed...
+CAR_SPEED_MULTIPLIER = 2.0
+# ...rides at top speed this long, steered by autopilot, untouchable...
+CAR_RIDE_SECONDS = 30.0
+# ...then slows to a stop over this long, idles, and shuts off.
+CAR_BRAKE_SECONDS = 5.0
+CAR_IDLE_SECONDS = 5.0
+CAR_SHUTOFF_SECONDS = 1.6
+# The ride is split into this many equal slots, and exactly one pickup
+# is collected at a random moment inside each one. Car pickups are
+# only ever these kinds, with these chances.
+CAR_PICKUPS = 5
+CAR_PICKUP_KINDS = (("energy", 0.5), ("life", 0.25), ("multiplier", 0.25))
+# A pickup appears this many seconds before the car reaches it.
+CAR_PICKUP_LEAD = 1.5
+# The car is wide: it scoops up anything this close as it passes.
+CAR_COLLECT_RADIUS = 4.0
+# The parked car fades away as you run off, gone by this distance.
+CAR_FADE_DISTANCE = 110.0
+
+# ------------------------------------------------------------------
 # Computer autopilot (the C key)
 # ------------------------------------------------------------------
 

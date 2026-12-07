@@ -1,3 +1,4 @@
+import math
 import os
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -40,6 +41,9 @@ class FakeSounds:
         pass
 
     def fade_channel(self, channel, ms):
+        pass
+
+    def set_pan(self, channel, pan, volume):
         pass
 
     def stop_all(self):
@@ -470,7 +474,7 @@ def test_no_rockets_left():
 def test_powerup_mix_includes_new_kinds():
     g = make_game()
     kinds = {g._pick_powerup() for _ in range(500)}
-    assert kinds == {"energy", "life", "rocket", "multiplier"}
+    assert kinds == {"energy", "life", "rocket", "multiplier", "vehicle"}
 
 
 # ------------------------------------------------------------------
@@ -952,7 +956,9 @@ def test_ground_changes_every_twenty_to_sixty_seconds_of_moving():
             changes.append(i * DT - last)
             last = i * DT
             grounds.append(g.ground)
-    assert all(a != b for a, b in zip(grounds, grounds[1:], strict=False))  # always a new one
+    assert all(
+        a != b for a, b in zip(grounds, grounds[1:], strict=False)
+    )  # always a new one
     assert set(grounds) == set(config.GROUND_TEXTURES)  # default included
     low, high = config.GROUND_CHANGE_SECONDS
     assert all(low - 0.1 <= gap <= high + 0.1 for gap in changes[1:])
@@ -999,3 +1005,153 @@ def test_platforms_stairs_and_bridges_are_wooden():
     g.sounds.steps.clear()
     run(g, 2.0)
     assert g.on_bridge is not None and set(g.sounds.steps) == {"wood"}
+
+
+# ------------------------------------------------------------------
+# Cars
+# ------------------------------------------------------------------
+
+
+def ride_car(g, seconds=80.0):
+    """
+    Press V, then run until the ride is over (or seconds run out).
+    """
+
+    g.press_vehicle()
+    for _ in range(round(seconds / DT)):
+        g.update(DT)
+        if g.car is None:
+            return True
+    return False
+
+
+def test_start_with_one_car():
+    g = make_game()
+    assert g.vehicles == config.START_VEHICLES == 1
+
+
+def test_car_only_comes_when_standing_still():
+    g = make_game()
+    g.speed = 5
+    g.press_vehicle()
+    assert g.car is None and g.vehicles == 1
+    assert "Stop first" in g.speech.history[-1]
+    g.speed = 0
+    g.press_vehicle()
+    assert g.car is not None and g.vehicles == 0
+
+
+def test_car_ride_from_start_to_finish():
+    g = make_game(seed=7)
+    g.press_vehicle()
+    car = g.car
+    start = (g.x, g.y)
+    assert math.hypot(car["x"] - g.x, car["y"] - g.y) == pytest.approx(30.0)
+    assert "car_chirp" in g.sounds.played
+
+    def until(phase, limit=60.0):
+        for _ in range(round(limit / DT)):
+            g.update(DT)
+            if g.car is None or g.car["phase"] == phase:
+                return g.time
+        raise AssertionError(f"never reached {phase}")
+
+    until("boarding")
+    assert math.hypot(g.x - start[0], g.y - start[1]) == pytest.approx(30.0, abs=0.6)
+    started = until("warmup")
+    order = [
+        n for n in g.sounds.played if str(n).startswith("car_") and n != "car_cabin"
+    ]
+    assert order[:4] == ["car_chirp", "car_door_open", "car_door_close", "car_ignition"]
+
+    pulled = until("accelerating")
+    assert pulled - started == pytest.approx(config.CAR_WARMUP_SECONDS, abs=0.05)
+    ride = until("riding")
+    assert ride - pulled == pytest.approx(config.CAR_ACCEL_SECONDS, abs=0.05)
+    assert g.car["speed"] == pytest.approx(2 * game.velocity(30))
+    braking = until("braking")
+    assert braking - ride == pytest.approx(config.CAR_RIDE_SECONDS, abs=0.05)
+
+    collected = g.car["collected"]
+    until("idling")
+    assert g.car["speed"] == 0
+    until("shutoff")
+    assert "car_shutoff" in g.sounds.played
+    until(None)
+    assert g.car is None and g.parked is not None
+    assert g.speed == 0
+
+    # Exactly five pickups, one inside each 6 second slot, never a
+    # rocket or a car.
+    assert len(collected) == config.CAR_PICKUPS
+    slot = config.CAR_RIDE_SECONDS / config.CAR_PICKUPS
+    assert [int(t // slot) for _, t in collected] == list(range(config.CAR_PICKUPS))
+    assert {kind for kind, _ in collected} <= {"energy", "life", "multiplier"}
+
+
+def test_car_is_invincible_and_obstacles_rush_past():
+    g = spawning_game(seed=3)
+    g.lives = 1
+    g.run_time = config.FULL_DIFFICULTY_SECONDS
+    assert ride_car(g)
+    assert not g.over and g.lives >= 1
+    assert g.sounds.count("car_passby") > 3
+
+
+def test_car_pickups_turn_spare_lives_into_energy():
+    for seed in range(20):
+        g = make_game(seed=seed)
+        g.lives = config.MAX_LIVES
+        g.energy = 20.0
+        assert ride_car(g)
+        assert g.lives == config.MAX_LIVES
+        if any("Lives full" in t for t in g.speech.history):
+            assert g.energy > 20.0
+            return
+    raise AssertionError("no seed gave an extra life")
+
+
+def test_tires_follow_the_ground():
+    g = make_game()
+    g.ground = "grass"
+    g.press_vehicle()
+    for _ in range(round(25 / DT)):
+        g.update(DT)
+        if g.car["phase"] == "riding":
+            break
+    assert "tire_grass" in g.sounds.played
+    g.ground = "metal"
+    g.update(DT)
+    assert "tire_metal" in g.sounds.played
+
+
+def test_parked_car_fades_away_as_you_run_off():
+    g = make_game()
+    assert ride_car(g)
+    run(g, 5.0)
+    assert "car_cooling_0" in g.sounds.played
+    assert g.parked is not None  # standing still, it stays
+    g.speed = 10
+    run(g, 30.0)
+    assert g.parked is None
+    stages = [n for n in g.sounds.played if str(n).startswith("car_cooling_")]
+    assert stages == sorted(stages) and len(stages) > 3
+
+
+def test_collect_a_car_power_up():
+    g = make_game()
+    g.speed = 10
+    g._place("vehicle", 15, 0)
+    run(g, 3.0)
+    assert g.vehicles == 2
+    assert "vehicle_collect" in g.sounds.played
+
+
+def test_car_stays_still_in_rocket_and_jump_keys():
+    g = make_game()
+    g.press_vehicle()
+    run(g, 1.0)
+    g.jump()
+    g.press_rocket()
+    assert not g.airborne and not g.rocketing
+    assert "Not while you're in the car" in g.speech.history[-1]

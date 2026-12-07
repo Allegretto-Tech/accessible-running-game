@@ -14,7 +14,7 @@ Learn game sounds is the best place to start. Every sound in the game is listed 
 
 ## Controls
 
-W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps, or boosts your rocket while you're flying. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). C turns computer autopilot on or off (see Autopilot below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
+W or Up Arrow speeds you up and S or Down Arrow slows you down. Hold either one to change speed quickly. A or Left Arrow and D or Right Arrow turn you while you move. Space jumps, or boosts your rocket while you're flying. E speaks your energy and speed. L speaks your lives. T speaks how long you've been playing, in hours, minutes, and seconds, so 77 minutes and 14 seconds is spoken as 1 hour, 17 minutes, and 14 seconds. R speaks how many rockets you have, or launches one mid-jump (see Rockets below). V calls a car while you're standing still (see Cars below). C turns computer autopilot on or off (see Autopilot below). F1 speaks help. Control stops speech. Press Escape twice to go back to the main menu.
 
 ## Speed
 
@@ -53,6 +53,16 @@ You start with one rocket. Press R while you're on the ground to hear how many y
 A rocket carries you through the sky for 20 seconds at four times your top running speed, which covers roughly 2,700 squares. Up there you're far above everything, so nothing can hit you, the field is cleared, nothing new appears, and you use no energy. You hear an ignition roar, then the engine for the whole flight. With 5 seconds left the voice says you're coming down, the engine fades, and a falling whistle plays. When you land you hear how far the rocket carried you, and you keep running at your chosen speed. It's the quickest way to rack up distance when you're going for a big run.
 
 While you're flying, press Space for a boost. Each boost plays a surging whoosh and adds 20 more seconds in the sky, and the voice tells you how long you have left. One flight can last up to 2 minutes in all, so that's up to five boosts; after that Space just tells you you're at full power. Boosts are free and don't use a rocket. If you boost during the last 5 seconds, while the engine is winding down, it roars right back up.
+
+## Cars
+
+You start with one car, and car power-ups give you more. A car power-up sounds like a friendly two-tone bell horn, bee-boo. Press V to use a car, but only while you're standing still at speed 0; otherwise V just tells you how many cars you have and what you need.
+
+When you press V, the road ahead is cleared and a car parks 30 squares in front of you. A key fob chirps from it, and you walk up to it on your own. When you reach it, the door opens and closes, the key turns, the starter chugs, and the engine catches. Five seconds after the engine starts, the car pulls away, revving up through three gears to twice your top running speed. Once it's at top speed, a 30 second ride begins.
+
+During the ride, autopilot always drives and nothing can hurt you. Obstacles rush past in stereo, each one whooshing from in front of you, past your side, to behind you, with a quick drop in pitch as it goes by, like a siren passing. The tires sound like whatever ground you're on, and change with it. The car collects exactly five pickups on every ride: the 30 seconds are split into five 6-second stretches, and one pickup arrives at a random moment in each. Car pickups are only ever energy, extra lives, or multipliers, never rockets or cars. In the car their pings ring higher than usual and dead centre, and the engine dips for a moment as you collect each one, so you always hear them. Extra lives past 10 turn into energy, just like anywhere else.
+
+After the 30 seconds, the car slows to a stop, idles for 5 seconds, and shuts off, and you get out with the door opening and closing. You're left standing at speed 0 with the car just behind you, its hot engine ticking as it cools. Run off and it fades into the distance behind you, a little lower in pitch, duller, and quieter, until it's gone. The car uses no energy, and R and Space do nothing while you're with it.
 
 ## Levels and difficulty
 
