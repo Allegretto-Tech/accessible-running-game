@@ -22,6 +22,8 @@ from . import config, synth
 FOOTSTEP_VARIANTS = 4
 # Everything in the world that pings, and so needs a muffled copy for
 # when it's behind (or below) you.
+# Stair steps each knock and land on their own note.
+STAIR_PITCHES = config.STAIR_STEPS[1]
 OBJECT_KINDS = (
     "obstacle",
     "energy",
@@ -31,7 +33,9 @@ OBJECT_KINDS = (
     "wall",
     "platform",
     "field",
-)
+    "bridge",
+    "gap",
+) + tuple(f"stair_{i}" for i in range(STAIR_PITCHES))
 
 
 def init_mixer():
@@ -42,16 +46,20 @@ def init_mixer():
     pygame.mixer.pre_init(config.SAMPLE_RATE, -16, 2, 512)
 
 
-def _to_sound(mono):
+def _to_sound(wave):
     """
-    Turn a mono float wave into a stereo 16-bit pygame Sound. Both
-    channels are identical; panning is done at play time.
+    Turn a float wave into a stereo 16-bit pygame Sound. A mono wave
+    (one column) goes to both ears identically, and panning is done at
+    play time. A true stereo wave (two columns, left and right) keeps
+    its own left and right, so it can sound wide; panning still works
+    on top, like a balance knob.
     """
 
-    pcm = np.clip(mono, -1.0, 1.0)
+    pcm = np.clip(wave, -1.0, 1.0)
     pcm = (pcm * 32767).astype(np.int16)
-    stereo = np.ascontiguousarray(np.column_stack((pcm, pcm)))
-    return pygame.sndarray.make_sound(stereo)
+    if pcm.ndim == 1:
+        pcm = np.column_stack((pcm, pcm))
+    return pygame.sndarray.make_sound(np.ascontiguousarray(pcm))
 
 
 def pan_volumes(pan, volume):
@@ -98,6 +106,11 @@ class SoundBank:
             "platform_edge": synth.platform_edge,
             "platform_drop": synth.platform_drop,
             "platform_fall": synth.platform_fall,
+            "bridge": synth.bridge_ping,
+            "gap": synth.gap_ping,
+            "bridge_enter": synth.bridge_enter,
+            "bridge_wind": synth.bridge_wind,
+            "bridge_edge": synth.bridge_edge,
             "jump_takeoff": synth.jump_takeoff,
             "jump_air": synth.jump_air,
             "jump_land": synth.jump_land,
@@ -124,6 +137,10 @@ class SoundBank:
 
         waves = {name: recipe() for name, recipe in recipes.items()}
 
+        for i in range(STAIR_PITCHES):
+            waves[f"stair_{i}"] = synth.stair_ping(i)
+            waves[f"stair_land_{i}"] = synth.stair_land(i)
+
         # Things behind you are heard through a muffled copy.
         for name in OBJECT_KINDS:
             waves[name + "_behind"] = synth.muffle(waves[name])
@@ -143,10 +160,11 @@ class SoundBank:
     # General
     # --------------------------------------------------------------
 
-    def play(self, name, pan=0.0, volume=1.0, loops=0):
+    def play(self, name, pan=0.0, volume=1.0, loops=0, fade_ms=0):
         """
         Play a sound once, or loop it until stopped with loops=-1.
-        Returns the pygame Channel it is playing on
+        fade_ms fades it in, so long background sounds never jump in
+        at full volume. Returns the pygame Channel it is playing on
         (so its panning can be updated), or None.
         """
 
@@ -155,13 +173,25 @@ class SoundBank:
             return None
 
         try:
-            channel = sound.play(loops=loops)
+            channel = sound.play(loops=loops, fade_ms=fade_ms)
         except Exception:
             return None
 
         if channel is not None:
             channel.set_volume(*pan_volumes(pan, volume))
         return channel
+
+    @staticmethod
+    def fade_channel(channel, ms):
+        """
+        Fade a channel out over ms milliseconds, then stop it.
+        """
+
+        if channel is not None:
+            try:
+                channel.fadeout(int(ms))
+            except Exception:
+                pass
 
     @staticmethod
     def set_pan(channel, pan, volume):

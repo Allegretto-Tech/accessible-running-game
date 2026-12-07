@@ -87,8 +87,12 @@ class App:
             flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
         elif g.airborne:
             flags.append("in the air")
+        elif g.on_platform is not None and g.on_platform.kind == "stair":
+            flags.append(f"on step {g.on_platform.extra['step'] + 1}")
         elif g.on_platform is not None:
             flags.append("on a platform")
+        elif g.on_bridge is not None:
+            flags.append("on a bridge")
         if g.multiplier_left:
             flags.append(f"x{g.multiplier} for {g.multiplier_left} more")
         if g.safe:
@@ -214,6 +218,14 @@ def _sound_items(app):
             for name in names:
                 s.play(name)
                 _wait(app, 0.35)
+
+        return play
+
+    def stair_climb():
+        def play():
+            for i in range(sounds.STAIR_PITCHES):
+                s.play(f"stair_land_{i}")
+                _wait(app, 0.5)
 
         return play
 
@@ -414,6 +426,53 @@ def _sound_items(app):
             "Fell off the side",
             "A quick falling whistle. You stepped off the edge into the swarm.",
             lambda: s.play("platform_fall"),
+        ),
+        (
+            "Staircase ahead",
+            "From 30 minutes on. Three quick wooden taps climbing upward mark the "
+            "front of the next step. Each step up knocks a little higher. Jump on "
+            "the double beep.",
+            fanfare("stair_0", "stair_1", "stair_2"),
+        ),
+        (
+            "Climbing a staircase",
+            "Landing on each step. Every step lands on a higher note, like walking "
+            "up a scale. Run into a step without jumping and you lose a life.",
+            stair_climb(),
+        ),
+        (
+            "Gap ahead",
+            "From 34 minutes on. A hollow, low moan of wind. That's a gap far too "
+            "wide to go around, with a narrow bridge across it.",
+            obj("gap", 0.0),
+        ),
+        (
+            "Bridge ahead",
+            "A rattle of loose wooden planks marks the start of the bridge. Turn "
+            "toward it so you walk on in the middle. No jump needed.",
+            obj("bridge", 0.0),
+        ),
+        (
+            "Stepping onto a bridge",
+            "A low wooden thunk and a creak as the bridge takes your weight.",
+            lambda: s.play("bridge_enter"),
+        ),
+        (
+            "Wind on a bridge",
+            "Wide wind blowing on both sides while you cross. Press Enter again to "
+            "stop it.",
+            _toggle(s, "bridge_wind"),
+        ),
+        (
+            "Bridge edge on your left",
+            "A falling warning tone in your left ear. You're drifting toward the left "
+            "edge, so turn right.",
+            lambda: s.play("bridge_edge", pan=-0.9),
+        ),
+        (
+            "Bridge edge on your right",
+            "The same tone in your right ear. Turn left.",
+            lambda: s.play("bridge_edge", pan=0.9),
         ),
         (
             "Autopilot on",
@@ -648,7 +707,19 @@ HOW_TO_PLAY = (
     "platform sitting over a big buzzing swarm of obstacles. Turn toward the knocks, "
     "jump up onto the platform, keep to the middle, since a creak means you're near "
     "an edge, and run off the far end. There's a power-up waiting on top. "
-    "For walls and platforms, a quick double beep means you're in range, so jump. "
+    "Past 30 minutes, the game gets harder with new kinds of obstacle rather than "
+    "more speed, and each one is introduced out loud the first time you meet it. "
+    "At 30 minutes, staircases arrive. Three wooden taps climbing upward mark the "
+    "front of the next step. Jump onto each step on the double beep, and listen to "
+    "every landing ring a little higher as you climb. Run off the top step to get "
+    "down. "
+    "At 34 minutes, narrow bridges arrive. A hollow moan of wind is a gap too wide "
+    "to go around, and rattling planks mark the start of the bridge across it. "
+    "Walk on in the middle, no jump needed. Wind blows on both sides while you "
+    "cross. If a warning tone plays in one ear, you're drifting toward that edge, "
+    "so turn the other way. Step off and you fall. "
+    "For walls, platforms, and stairs, a quick double beep means you're in range, "
+    "so jump. "
     "Press C to turn on computer autopilot. The computer steers around obstacles "
     "and toward power-ups for you, while you keep control of your speed. It's "
     "great for hearing how the game plays before you try it yourself. Press C "

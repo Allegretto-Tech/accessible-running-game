@@ -238,3 +238,30 @@ FIELD_HALF_WIDTH = 40.0
 PLATFORM_WALK_SECONDS = 6.0
 # A creak warns you when you're this close to a platform's edge.
 PLATFORM_EDGE_WARNING = 2.0
+
+# Past full difficulty, levels get harder by adding new kinds of
+# obstacle instead of more speed. Each one arrives on its own level and
+# is introduced out loud the first time you meet it.
+
+# Staircases (level 16 on): platforms stacked on platforms. Jump onto
+# each step on the double beep; the steps rise in pitch as you climb.
+STAIRS_START_SECONDS = 1800.0
+STAIR_GAP_SECONDS = ((60.0, 85.0), (45.0, 65.0))
+# How many steps a staircase has (lowest, highest).
+STAIR_STEPS = (3, 5)
+STAIR_HALF_WIDTH = 5.0
+# After landing on a step, you run this many seconds before the beep
+# for the next one.
+STAIR_WALK_SECONDS = 2.0
+
+# Narrow bridges (level 18 on): a thin wooden bridge over a gap far too
+# wide to go around. Walk on, stay centred, and don't step off a side.
+BRIDGES_START_SECONDS = 2040.0
+BRIDGE_GAP_SECONDS = ((60.0, 85.0), (45.0, 65.0))
+BRIDGE_HALF_WIDTH = 2.5
+GAP_HALF_WIDTH = 40.0
+# A bridge takes this many seconds to cross at the speed you had when
+# it appeared.
+BRIDGE_WALK_SECONDS = 7.0
+# A warning tone plays in one ear when you're this close to that edge.
+BRIDGE_EDGE_WARNING = 1.2

@@ -112,21 +112,36 @@ def speed_cap(energy):
 
 POWERUP_KINDS = ("energy", "life", "rocket", "multiplier")
 # Big things laid out along a line instead of sitting at one point.
-STRUCTURE_KINDS = ("wall", "platform", "field")
+STRUCTURE_KINDS = ("wall", "platform", "field", "stair", "bridge", "gap")
+# Raised things you stand on top of (and jump up onto).
+RAISED_KINDS = ("platform", "stair")
+# Things that get a "jump now" double beep.
+JUMP_CUE_KINDS = ("wall", "platform", "stair")
+# Whole sections: while one is around, nothing else appears.
+SECTION_KINDS = ("platform", "stair", "bridge")
+# The big special obstacles, each on its own timer. When more than one
+# is due at once, the first in this list goes first.
+SPECIAL_KINDS = ("bridge", "stairs", "platform", "wall")
 
 
-@dataclass
+@dataclass(eq=False)
 class Thing:
     """
     Something in the world. Most things sit at one point (x, y).
 
-    Walls, platforms, and obstacle fields are structures: (x, y) is
-    their anchor point, and extra holds their own little map:
+    Walls, platforms, stairs, bridges, and the swarms and gaps under
+    them are structures: (x, y) is their anchor point, and extra holds
+    their own little map:
     "f" is the direction you were running when it appeared and "r" is
     to its right, both as (x, y) unit vectors. A wall runs along "r"
     for "half" squares either side of its anchor. A platform and its
     field start at the anchor and run "length" squares along "f",
-    "half" squares to either side.
+    "half" squares to either side. A staircase is a row of "stair"
+    steps laid end to end, each one higher than the last, over one
+    long field. A bridge is a thin strip over a wide "gap".
+
+    Things compare by identity (eq=False): two obstacles in the same
+    spot are still two different obstacles.
     """
 
     kind: str  # "obstacle", a power-up kind, or a structure kind
@@ -231,7 +246,12 @@ HELP_TEXT = (
     "From 10 minutes on, a deep hum is a wall too wide to walk around. "
     "From 20 minutes on, hollow knocks are a platform over a swarm of obstacles. "
     "Jump up onto it, stay in the middle, and run off the far end. "
-    "For walls and platforms, a quick double beep means jump now. "
+    "From 30 minutes on, rising wooden taps are a staircase. Jump onto each "
+    "step on the double beep; every step lands on a higher note. "
+    "From 34 minutes on, a hollow moan is a gap with a narrow bridge across it. "
+    "Rattling planks mark the start of the bridge. Walk on and stay centered: "
+    "a warning tone in one ear means you're drifting toward that edge. "
+    "For walls, platforms, and stairs, a quick double beep means jump now. "
     "Obstacles buzz roughly. If one sounds to your right, turn left, and if it "
     "sounds to your left, turn right, or jump over it. "
     "Power-ups chime like bells. Turn toward them and run into them. "
@@ -315,31 +335,36 @@ class Game:
         self.obstacles_jumped = 0
         self.walls_jumped = 0
         self.platforms_climbed = 0
+        self.stairs_climbed = 0
+        self.bridges_crossed = 0
         self.walls_met = 0
         self.platforms_met = 0
+        self.stairs_met = 0
+        self.bridges_met = 0
         self.powerups_collected = 0
 
-        # Difficulty grows with time played. Walls and platforms unlock
-        # at set times; levels are announced so you can hear it grow.
+        # Difficulty grows with time played. Walls, platforms, stairs,
+        # and bridges unlock at set times; levels are announced so you
+        # can hear it grow.
         self.level = 1
-        self.walls_on = False
-        self.platforms_on = False
+        self.special_on = {kind: False for kind in SPECIAL_KINDS}
 
-        # The platform you're standing on top of, if any.
+        # The platform or stair step you're standing on top of, if any.
         self.on_platform = None
         self.next_edge_creak = 0.0
+        # The bridge you're on (or flying over), and its wind.
+        self.on_bridge = None
+        self.wind_channel = None
 
         # The world.
         self.things = []
         self.next_obstacle_at = 15.0
         self.next_powerup_at = 90.0
-        # Walls and platforms come on their own timers. When one is due
-        # it waits for a clear stretch, so it never lands right on top
-        # of another obstacle.
-        self.next_wall_at = 0.0
-        self.next_platform_at = 0.0
-        self.wall_due = False
-        self.platform_due = False
+        # The special obstacles come on their own timers. When one is
+        # due it waits for a clear stretch, so it never lands right on
+        # top of another obstacle.
+        self.next_special_at = {kind: 0.0 for kind in SPECIAL_KINDS}
+        self.special_due = set()
         self.last_obstacle_spawn = 0.0
 
         self.speech.say(
@@ -407,6 +432,22 @@ class Game:
     @property
     def cap(self):
         return speed_cap(self.energy)
+
+    @property
+    def walls_on(self):
+        return self.special_on["wall"]
+
+    @property
+    def platforms_on(self):
+        return self.special_on["platform"]
+
+    @property
+    def stairs_on(self):
+        return self.special_on["stairs"]
+
+    @property
+    def bridges_on(self):
+        return self.special_on["bridge"]
 
     # --------------------------------------------------------------
     # Player actions (called by the keyboard loop)
@@ -704,18 +745,26 @@ class Game:
 
     def _platform_lineup_angle(self):
         """
-        If a platform is coming up (or you're on one), the turn in
-        degrees that points you at a spot on its middle line a little
-        way ahead. None if there's no platform to line up with.
+        If a platform, staircase, or bridge is coming up (or you're on
+        one), the turn in degrees that points you at a spot on its
+        middle line a little way ahead. None if there's nothing to line
+        up with.
+
+        Bridges are narrow, so it aims at a closer spot there, which
+        holds you much tighter to the middle line.
         """
 
         for thing in self.things:
-            if thing.kind != "platform":
+            if thing.kind not in SECTION_KINDS:
                 continue
             along, across = thing.local(self.x, self.y)
             if along > thing.extra["length"]:
                 continue
-            target = thing.world(max(along, 0.0) + 25.0, 0.0)
+            if thing.kind == "bridge":
+                lead = max(8.0, 0.35 * velocity(max(1, self.speed)))
+            else:
+                lead = 25.0
+            target = thing.world(max(along, 0.0) + lead, 0.0)
             ahead, side, _ = self.relative_point(*target)
             return math.degrees(math.atan2(side, ahead))
         return None
@@ -799,6 +848,9 @@ class Game:
         if self.over:
             return
         self._tick_safety()
+        self._tick_bridge()
+        if self.over:
+            return
         self._cue_jumps()
         self._spawn()
         self._despawn()
@@ -819,16 +871,25 @@ class Game:
         if level > self.level:
             self.level = level
             news.append(f"Level {level}!")
+        # Stairs and bridges are introduced when you first meet one
+        # (see _place_stairs and _place_bridge), so they just switch on.
+        for kind, start in (
+            ("stairs", config.STAIRS_START_SECONDS),
+            ("bridge", config.BRIDGES_START_SECONDS),
+        ):
+            if not self.special_on[kind] and self.run_time >= start:
+                self.special_on[kind] = True
+                self.next_special_at[kind] = self.distance
         if not self.walls_on and self.run_time >= config.WALLS_START_SECONDS:
-            self.walls_on = True
-            self.next_wall_at = self.distance
+            self.special_on["wall"] = True
+            self.next_special_at["wall"] = self.distance
             news.append(
                 "Walls! From now on you'll meet walls too wide to walk around. "
                 "They hum low and deep. When you hear the quick double beep, jump."
             )
         if not self.platforms_on and self.run_time >= config.PLATFORMS_START_SECONDS:
-            self.platforms_on = True
-            self.next_platform_at = self.distance
+            self.special_on["platform"] = True
+            self.next_special_at["platform"] = self.distance
             news.append(
                 "Platforms! Listen for hollow knocks in front of a buzzing swarm of "
                 "obstacles. Line up with the knocks, jump on the double beep to land "
@@ -878,7 +939,9 @@ class Game:
 
     def _structures_in_jump_range(self):
         """
-        Walls and platform edges you'd clear if you jumped right now.
+        Walls, platform edges, and stair steps you'd clear if you
+        jumped right now. On a staircase, that's the front of the next
+        step up.
         """
 
         if self.speed <= 0:
@@ -887,7 +950,7 @@ class Game:
         fx, fy = self.forward
         found = []
         for thing in self.things:
-            if thing.kind not in ("wall", "platform") or thing.cleared:
+            if thing.kind not in JUMP_CUE_KINDS or thing.cleared:
                 continue
             if self.on_platform is thing:
                 continue
@@ -900,7 +963,7 @@ class Game:
             if facing < 0.3:
                 continue
             limit = thing.extra["half"]
-            if thing.kind == "platform":
+            if thing.kind in RAISED_KINDS:
                 if along > 0:
                     continue
                 limit = config.FIELD_HALF_WIDTH
@@ -921,7 +984,7 @@ class Game:
             return
         in_range = self._structures_in_jump_range()
         for thing in self.things:
-            if thing.kind not in ("wall", "platform"):
+            if thing.kind not in JUMP_CUE_KINDS:
                 continue
             now = thing in in_range
             if now and not thing.extra.get("cued"):
@@ -1013,7 +1076,7 @@ class Game:
                 self.step_timer -= interval
                 self.step_timer = min(self.step_timer, interval)
                 self.sounds.play_footstep(self.speed)
-                if self.on_platform is not None:
+                if self.on_platform is not None or self.on_bridge is not None:
                     self.sounds.play("platform_step", volume=0.7)
 
         if not self.rocketing:
@@ -1025,11 +1088,12 @@ class Game:
 
     def _platform_below(self):
         """
-        The platform whose top you're over right now, if any.
+        The platform or stair step whose top you're over right now, if
+        any.
         """
 
         for thing in self.things:
-            if thing.kind != "platform":
+            if thing.kind not in RAISED_KINDS:
                 continue
             along, across = thing.local(self.x, self.y)
             if (
@@ -1042,10 +1106,28 @@ class Game:
     def _mount(self, platform):
         self.on_platform = platform
         self.next_edge_creak = self.time
-        self.sounds.play("platform_land")
-        if not platform.extra.get("climbed"):
-            platform.extra["climbed"] = True
-            self.platforms_climbed += 1
+        if platform.kind == "stair":
+            # Each step up lands on a higher note, so you can hear
+            # yourself climbing.
+            self.sounds.play(f"stair_land_{platform.extra['step']}")
+            if platform.extra["top"] and not platform.extra.get("climbed"):
+                self.stairs_climbed += 1
+        else:
+            self.sounds.play("platform_land")
+            if not platform.extra.get("climbed"):
+                self.platforms_climbed += 1
+        platform.extra["climbed"] = True
+
+    def _next_step(self, step):
+        """
+        The stair step after this one, or None at the top.
+        """
+
+        steps = step.extra["steps"]
+        i = step.extra["step"] + 1
+        if i < len(steps) and steps[i] in self.things:
+            return steps[i]
+        return None
 
     def _stay_on_platform(self):
         """
@@ -1063,6 +1145,16 @@ class Game:
         along, across = p.local(self.x, self.y)
         half = p.extra["half"]
 
+        if along > p.extra["length"] and p.kind == "stair":
+            step = self._next_step(p)
+            if step is not None:
+                # Ran into the front of the next step up.
+                if self.safe:
+                    self._mount(step)
+                else:
+                    self._lose_life("riser", step)
+                return
+
         if along > p.extra["length"] or along < 0:
             self.on_platform = None
             self.sounds.play("platform_drop")
@@ -1071,7 +1163,8 @@ class Game:
         if abs(across) > half:
             self.on_platform = None
             self.sounds.play("platform_fall")
-            self.speech.say("You fell off the platform!", key="platform", priority=HIGH)
+            what = "the stairs" if p.kind == "stair" else "the platform"
+            self.speech.say(f"You fell off {what}!", key="platform", priority=HIGH)
             return
 
         if abs(across) > half - config.PLATFORM_EDGE_WARNING:
@@ -1081,6 +1174,72 @@ class Game:
                 pan = side / dist if dist > 0.01 else 0.0
                 self.sounds.play("platform_edge", pan=pan)
                 self.next_edge_creak = self.time + 0.3
+
+    # --------------------------------------------------------------
+    # Bridges
+    # --------------------------------------------------------------
+
+    def _bridge_here(self):
+        """
+        The bridge you're on or right above, if any.
+        """
+
+        for thing in self.things:
+            if thing.kind != "bridge":
+                continue
+            along, across = thing.local(self.x, self.y)
+            if (
+                0 <= along <= thing.extra["length"]
+                and abs(across) <= thing.extra["half"]
+            ):
+                return thing
+        return None
+
+    def _tick_bridge(self):
+        """
+        Wind on both sides while you're on a bridge, a wooden thunk as
+        you step on, and a warning tone in the ear of the edge you're
+        drifting toward. Nothing is spoken: stepping on and off is all
+        heard, never announced.
+        """
+
+        bridge = None if self.rocketing else self._bridge_here()
+        previous = self.on_bridge
+
+        if bridge is not previous:
+            if previous is not None:
+                self.sounds.fade_channel(self.wind_channel, 600)
+                self.wind_channel = None
+                along, _ = previous.local(self.x, self.y)
+                if along > previous.extra["length"] and not previous.extra.get(
+                    "crossed"
+                ):
+                    previous.extra["crossed"] = True
+                    self.bridges_crossed += 1
+            if bridge is not None:
+                if not self.airborne:
+                    self.sounds.play("bridge_enter")
+                self.wind_channel = self.sounds.play(
+                    "bridge_wind", volume=0.8, loops=-1, fade_ms=500
+                )
+                self.next_edge_creak = self.time
+            self.on_bridge = bridge
+
+        if bridge is None or self.airborne:
+            return
+
+        _, across = bridge.local(self.x, self.y)
+        half = bridge.extra["half"]
+        room = half - abs(across)
+        warning = config.BRIDGE_EDGE_WARNING
+        if room < warning and self.time >= self.next_edge_creak:
+            # Hard in the ear of that edge, quicker as you get closer.
+            side = 1.0 if across > 0 else -1.0
+            closeness = 1.0 - room / warning
+            self.sounds.play(
+                "bridge_edge", pan=0.9 * side, volume=0.6 + 0.3 * closeness
+            )
+            self.next_edge_creak = self.time + 0.35 - 0.2 * closeness
 
     def _check_contacts(self, x0, y0):
         for thing in list(self.things):
@@ -1132,24 +1291,37 @@ class Game:
         if self.airborne or self.on_platform is not None:
             return False
 
-        if thing.kind == "platform":
-            # Running into the front of the platform on foot.
+        if thing.kind in RAISED_KINDS:
+            # Running into the front of a platform or step on foot.
             if before < 0 <= along and abs(across) <= thing.extra["half"]:
                 if self.safe:
                     # Still safe from your last crash: you're lifted up.
                     self._mount(thing)
                     return False
-                self._lose_life("ledge", thing)
+                self._lose_life("ledge" if thing.kind == "platform" else "riser", thing)
                 return True
             return False
 
-        # The obstacle field under a platform.
-        if self.safe:
+        if thing.kind == "bridge":
             return False
-        if 0 <= along <= thing.extra["length"] and abs(across) <= thing.extra["half"]:
-            self._lose_life("field", thing)
+
+        inside = (
+            0 <= along <= thing.extra["length"] and abs(across) <= thing.extra["half"]
+        )
+        if self.safe or not inside:
+            return False
+
+        if thing.kind == "gap":
+            # The bridge is the only safe ground across the gap.
+            if abs(across) <= thing.extra["partner"].extra["half"]:
+                return False
+            self._lose_life("gap", thing)
             return True
-        return False
+
+        # The obstacle field under a platform or staircase.
+        under_stairs = thing.extra["partner"].kind == "stair"
+        self._lose_life("stair_field" if under_stairs else "field", thing)
+        return True
 
     def _collect(self, thing):
         self.things.remove(thing)
@@ -1299,6 +1471,9 @@ class Game:
         "wall": "You ran into a wall! Walls are too wide to go around, so jump them.",
         "ledge": "You ran into the side of a platform! Jump up onto it.",
         "field": "You ran into the swarm of obstacles under the platform!",
+        "riser": "You ran into a step! Jump up each step on the double beep.",
+        "stair_field": "You ran into the swarm of obstacles under the stairs!",
+        "gap": "You fell off the bridge! Stay centered.",
         "energy": "You ran out of energy!",
     }
 
@@ -1360,6 +1535,10 @@ class Game:
             extras += f"jumped {_plural(self.walls_jumped, 'wall')}, "
         if self.platforms_climbed:
             extras += f"climbed {_plural(self.platforms_climbed, 'platform')}, "
+        if self.stairs_climbed:
+            extras += f"climbed {_plural(self.stairs_climbed, 'staircase')}, "
+        if self.bridges_crossed:
+            extras += f"crossed {_plural(self.bridges_crossed, 'bridge')}, "
 
         self.speech.stop()
         self.speech.say(
@@ -1406,19 +1585,15 @@ class Game:
         spawn_ahead = reach * config.SPAWN_FRACTION
         d = self._difficulty()
 
-        # Nothing else appears while a platform section is coming up or
-        # you're on it: the swarm underneath is obstacle enough.
-        if any(t.kind == "platform" for t in self.things):
+        # Nothing else appears while a platform, staircase, or bridge is
+        # coming up or you're on it: that's obstacle enough.
+        if any(t.kind in SECTION_KINDS for t in self.things):
             return
 
         if self._spawn_special(v, spawn_ahead, d):
             return
 
-        if (
-            self.distance >= self.next_obstacle_at
-            and not self.wall_due
-            and not self.platform_due
-        ):
+        if self.distance >= self.next_obstacle_at and not self.special_due:
             self._spawn_obstacle(v, spawn_ahead, d)
 
         if self.distance >= self.next_powerup_at:
@@ -1491,16 +1666,23 @@ class Game:
             config.SPECIAL_MIN_CLEARANCE, jump + v * config.SPECIAL_REACTION_SECONDS
         )
 
+    _SPECIAL_GAPS = {
+        "wall": config.WALL_GAP_SECONDS,
+        "platform": config.PLATFORM_GAP_SECONDS,
+        "stairs": config.STAIR_GAP_SECONDS,
+        "bridge": config.BRIDGE_GAP_SECONDS,
+    }
+
     def _spawn_special(self, v, spawn_ahead, d):
         """
-        Walls and platforms. Returns True if one was placed this frame.
+        Walls, platforms, staircases, and bridges. Returns True if one
+        was placed this frame.
         """
 
-        if self.platforms_on and self.distance >= self.next_platform_at:
-            self.platform_due = True
-        if self.walls_on and self.distance >= self.next_wall_at:
-            self.wall_due = True
-        if not (self.platform_due or self.wall_due):
+        for kind in SPECIAL_KINDS:
+            if self.special_on[kind] and self.distance >= self.next_special_at[kind]:
+                self.special_due.add(kind)
+        if not self.special_due:
             return False
 
         # Wait for a clear stretch since the last obstacle.
@@ -1508,21 +1690,26 @@ class Game:
         if self.distance - self.last_obstacle_spawn < clearance:
             return False
 
-        if self.platform_due:
-            self.platform_due = False
-            low, high = self._lerp_range(*config.PLATFORM_GAP_SECONDS, d)
-            self.next_platform_at = self.distance + v * self.rng.uniform(low, high)
+        kind = next(k for k in SPECIAL_KINDS if k in self.special_due)
+        self.special_due.discard(kind)
+        low, high = self._lerp_range(*self._SPECIAL_GAPS[kind], d)
+        self.next_special_at[kind] = self.distance + v * self.rng.uniform(low, high)
+        if kind == "platform":
             self._place_platform(v, spawn_ahead)
+        elif kind == "stairs":
+            self._place_stairs(v, spawn_ahead)
+        elif kind == "bridge":
+            self._place_bridge(v, spawn_ahead)
         else:
-            self.wall_due = False
-            low, high = self._lerp_range(*config.WALL_GAP_SECONDS, d)
-            self.next_wall_at = self.distance + v * self.rng.uniform(low, high)
             self._place_wall(spawn_ahead)
 
         self.last_obstacle_spawn = self.distance
         self.next_obstacle_at = max(self.next_obstacle_at, self.distance + clearance)
-        # Make sure the other one doesn't follow right behind.
-        self.next_wall_at = max(self.next_wall_at, self.distance + clearance)
+        # Make sure the others don't follow right behind.
+        for other in SPECIAL_KINDS:
+            self.next_special_at[other] = max(
+                self.next_special_at[other], self.distance + clearance
+            )
         return True
 
     def _structure(self, kind, ahead, half, **extra):
@@ -1572,6 +1759,75 @@ class Game:
                 priority=HIGH,
             )
 
+    def _place_stairs(self, v, ahead):
+        """
+        A staircase: steps laid end to end, each one higher than the
+        last, over one long swarm of obstacles. Every step is long
+        enough to land on, run for a moment, and hear the beep for the
+        next one.
+        """
+
+        speed = max(1, self.speed)
+        length = self.jump_length(speed) + v * config.STAIR_WALK_SECONDS
+        count = self.rng.randint(*config.STAIR_STEPS)
+        steps = [
+            self._structure(
+                "stair",
+                ahead + i * length,
+                config.STAIR_HALF_WIDTH,
+                length=length,
+                step=i,
+                top=i == count - 1,
+            )
+            for i in range(count)
+        ]
+        swarm = self._structure(
+            "field", ahead, config.FIELD_HALF_WIDTH, length=length * count
+        )
+        for step in steps:
+            step.extra["steps"] = steps
+            step.extra["partner"] = swarm
+        # The swarm leaves with the top step, once you're past it all.
+        swarm.extra["partner"] = steps[-1]
+
+        prize = Thing(
+            self._pick_powerup(), *steps[-1].world(length * 0.6, 0.0), born=self.time
+        )
+        prize.next_ping = self.time
+        prize.extra["prize"] = True
+        self.things.append(prize)
+
+        self.stairs_met += 1
+        if self.stairs_met == 1:
+            self.speech.say(
+                "New: staircases. Jump onto each step on the double beep. "
+                "The steps rise in pitch as you climb.",
+                key="structure",
+                priority=HIGH,
+            )
+
+    def _place_bridge(self, v, ahead):
+        """
+        A narrow wooden bridge over a gap far too wide to go around.
+        """
+
+        length = v * config.BRIDGE_WALK_SECONDS
+        bridge = self._structure(
+            "bridge", ahead, config.BRIDGE_HALF_WIDTH, length=length
+        )
+        gap = self._structure("gap", ahead, config.GAP_HALF_WIDTH, length=length)
+        bridge.extra["partner"] = gap
+        gap.extra["partner"] = bridge
+
+        self.bridges_met += 1
+        if self.bridges_met == 1:
+            self.speech.say(
+                "New: narrow bridges, stay centered. A tone in one ear means "
+                "you're drifting toward that edge.",
+                key="structure",
+                priority=HIGH,
+            )
+
     def _pick_powerup(self):
         chances = [
             ("life", config.EXTRA_LIFE_CHANCE),
@@ -1593,6 +1849,10 @@ class Game:
         keep = []
         for thing in self.things:
             ahead, _, dist = self.relative(thing)
+            if thing.kind == "stair":
+                # Upper steps start far ahead; a staircase is as near
+                # as the swarm that runs under all of it.
+                _, _, dist = self.relative(thing.extra["partner"])
             if dist > config.DESPAWN_DISTANCE and not thing.extra.get("prize"):
                 continue
             if thing.is_structure:
@@ -1613,6 +1873,26 @@ class Game:
         if self.on_platform is not None and id(self.on_platform) not in kept:
             self.on_platform = None
 
+    def _should_ping(self, thing):
+        """
+        Raised things and bridges are heard from their front edge, so
+        they go quiet once you're past it. Only the next stair step up
+        knocks, so you always know which one to jump for. While you're
+        on a bridge, its wind takes over from the gap's moan.
+        """
+
+        if thing.kind in ("platform", "stair", "bridge"):
+            along, _ = thing.local(self.x, self.y)
+            if along >= 0 or self.on_platform is thing:
+                return False
+            if thing.kind == "stair" and thing.extra["step"] > 0:
+                below = thing.extra["steps"][thing.extra["step"] - 1]
+                if below.local(self.x, self.y)[0] < 0:
+                    return False
+        if thing.kind == "gap" and self.on_bridge is not None:
+            return False
+        return True
+
     def _ping_things(self):
         hearing = self.hearing_distance
 
@@ -1620,13 +1900,9 @@ class Game:
             if self.time < thing.next_ping:
                 continue
 
-            # A platform's knocking marks its front edge, so it goes
-            # quiet once you're past the edge or up on top.
-            if thing.kind == "platform":
-                along, _ = thing.local(self.x, self.y)
-                if along >= 0 or self.on_platform is thing:
-                    thing.next_ping = self.time + 0.25
-                    continue
+            if not self._should_ping(thing):
+                thing.next_ping = self.time + 0.25
+                continue
 
             ahead, side, dist = self.relative(thing)
             if dist > hearing:
@@ -1656,11 +1932,15 @@ class Game:
             # directly to your side is fully in that ear.
             pan = side / dist if dist > 0.01 else 0.0
 
-            self.sounds.play_object(thing.kind, pan, volume, behind)
+            # Each step's knock is pitched by how high it is.
+            sound = thing.kind
+            if thing.kind == "stair":
+                sound = f"stair_{thing.extra['step']}"
+            self.sounds.play_object(sound, pan, volume, behind)
 
             if thing.kind in ("obstacle", "wall"):
                 near, far = config.PING_INTERVAL_NEAR, config.PING_INTERVAL_FAR
-            elif thing.kind == "field":
+            elif thing.kind in ("field", "gap"):
                 near, far = 0.6, 1.6
             else:
                 near, far = (

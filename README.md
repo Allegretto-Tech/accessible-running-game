@@ -66,6 +66,20 @@ From 20 minutes on, you'll meet platforms. A platform is a raised walkway sittin
 
 Stay in the middle. If you drift near an edge, a dry wooden creak plays in the ear of that edge, so turn the other way. Step off a side and you fall into the swarm with a falling whistle. Keep running and you hop down off the far end with a little slide and a soft landing, safely past the swarm. There's always a power-up waiting on top, as a reward for the climb. Running into the front of the platform on foot, or into the swarm, costs a life.
 
+## Past full difficulty: new obstacles
+
+Obstacles stop getting denser at 30 minutes, and speed is always yours to choose, so from then on the game gets harder by adding new kinds of obstacle, one at a time, each on its own level. The first time you meet each one, the voice gives a short introduction, like "New: narrow bridges, stay centered." Nothing is ever spoken when you simply step onto or off one after that; you hear it instead.
+
+### Staircases (level 16, at 30 minutes)
+
+A staircase is platforms stacked on platforms: three to five raised wooden steps in a row, each one higher than the last, over a long swarm of obstacles. The front of the next step up sounds like three quick wooden taps climbing upward, and only the next step taps, so you always know which one you're going for. Each step's taps are pitched a little higher than the one before. Jump on the double beep to land on a step. Every landing is a hollow wooden thunk with a bell note on top, and each step up rings higher, so climbing sounds like walking up a scale. Run a moment, wait for the next double beep, and jump again. Run into the front of a step without jumping and you lose a life. Like platforms, a creak warns you near a side edge, stepping off a side drops you into the swarm, and you hop down off the far end of the top step. A power-up waits on the top step.
+
+### Narrow bridges (level 18, at 34 minutes)
+
+A narrow bridge crosses a gap far too wide to go around. The gap sounds like a hollow, low moan of wind, and the start of the bridge sounds like a rattle of loose wooden planks. Turn toward the rattle so you're lined up with the middle, and just walk on; there's no jump. You hear a low wooden thunk as you step on, and then wide wind blowing on both sides of you for as long as you're on the bridge. The bridge is only 5 squares wide. If you drift toward an edge, a falling warning tone plays in that ear, faster as you get closer, so turn the other way. Step off a side and you fall, which costs a life. Jumping on a bridge is allowed, but you have to land back on it.
+
+Autopilot handles both: it jumps every step on the beep, and on a bridge it aims at a point close ahead on the bridge's middle line, which holds it tightly in the centre.
+
 ## Autopilot
 
 Press C during a game to turn on computer autopilot. The computer takes over steering: it turns you around obstacles and toward power-ups, and if an obstacle ever ends up too close to steer around, it jumps over it. It also jumps walls on the beep, and lines up with platforms, jumps on, and stays in the middle. You keep full control of your speed with W and S, so you decide how fast the demo runs, and the computer won't move you at all while you're stopped. You can still launch rockets yourself, and holding A or D nudges you by hand without turning autopilot off. Press C again to take back the wheel. Three machine beeps climbing up mean autopilot is on, and the same beeps climbing down mean it's off.
@@ -74,7 +88,7 @@ It's a great way to hear how the game plays before you try it, or just to sit ba
 
 ## Lives
 
-You start with one life and can hold up to 10. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear the level you reached, how far you ran, how long you lasted, how many obstacles and walls you jumped, how many platforms you climbed, and how many power-ups you collected.
+You start with one life and can hold up to 10. Hitting an obstacle or running out of energy costs a life, and losing your last one ends the game. After losing a life, the obstacle you hit and any others right in front of you are cleared, your energy is raised to at least 60 percent, and you're safe for 3 seconds. A glassy tick plays while you're safe, and two falling notes tell you when the safety is over. At game over you hear the level you reached, how far you ran, how long you lasted, how many obstacles and walls you jumped, how many platforms and staircases you climbed, how many bridges you crossed, and how many power-ups you collected.
 
 ## How the sounds are made
 
@@ -92,7 +106,7 @@ Your choices are saved as you make them, to `~/.accessible-running-game/speech.j
 
 ## Tuning and tests
 
-Every number in the game, including speeds, energy drain, spawn rates, and hearing distance, lives in `src/accessible_running_game/config.py`. Run the tests with:
+Every number in the game, including speeds, energy drain, spawn rates, hearing distance, and when each new obstacle arrives, lives in `src/accessible_running_game/config.py`. Run the tests with:
 
 ```bash
 uv run pytest

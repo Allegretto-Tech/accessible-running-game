@@ -7,8 +7,11 @@ noise, then shaped with filters from scipy.signal and volume
 envelopes from numpy. Seeding the noise means the game sounds exactly
 the same every time it runs.
 
-Each recipe returns a mono float32 NumPy array between -1 and 1.
-sounds.py turns these into pygame Sound objects and handles stereo.
+Most recipes return a mono float32 NumPy array between -1 and 1, and
+sounds.py pans them at play time. A few long background sounds (wind,
+engines, the inside of a car) are true stereo instead: a two-column
+array of (left, right) built with _stereo, so they can wrap around
+your head instead of sitting at one point.
 
 A quick vocabulary, for anyone tweaking these:
 
@@ -47,11 +50,21 @@ def _noise(duration, seed):
 def _filter(wave, kind, cutoff, order=4):
     """
     A Butterworth filter from scipy. kind is "lowpass", "highpass",
-    or "bandpass" (cutoff is then a (low, high) pair).
+    or "bandpass" (cutoff is then a (low, high) pair). Works on mono
+    and stereo waves alike.
     """
 
     sos = signal.butter(order, cutoff, btype=kind, fs=SR, output="sos")
-    return signal.sosfilt(sos, wave)
+    return signal.sosfilt(sos, wave, axis=0)
+
+
+def _stereo(left, right):
+    """
+    Two mono waves side by side as one stereo wave: (samples, 2).
+    """
+
+    n = min(len(left), len(right))
+    return np.column_stack((left[:n], right[:n]))
 
 
 def _env(t, decay, attack=0.002):
@@ -123,8 +136,11 @@ def _finish(wave, volume):
 
     fade = min(int(SR * 0.004), len(wave) // 2)
     if fade > 0:
-        wave[:fade] *= np.linspace(0.0, 1.0, fade)
-        wave[-fade:] *= np.linspace(1.0, 0.0, fade)
+        ramp = np.linspace(0.0, 1.0, fade)
+        if wave.ndim == 2:
+            ramp = ramp[:, None]
+        wave[:fade] *= ramp
+        wave[-fade:] *= ramp[::-1]
 
     return wave.astype(np.float32)
 
@@ -737,6 +753,8 @@ def _loopable(make, length, overlap=0.4):
     n, k = len(_time(length)), len(_time(overlap))
     out = wave[:n].copy()
     ramp = np.linspace(0.0, 1.0, k)
+    if wave.ndim == 2:
+        ramp = ramp[:, None]
     out[:k] = out[:k] * ramp + wave[n : n + k] * (1.0 - ramp)
     return out
 
@@ -956,3 +974,161 @@ def platform_fall():
     t = _time(0.6)
     whistle = _sweep(1100, 200, t, curve=0.8) * np.clip((0.6 - t) / 0.1, 0, 1)
     return _finish(whistle, 0.45)
+
+
+# ==================================================================
+# Staircases
+# ==================================================================
+
+
+def _stair_pitch(step):
+    """
+    Each step up is a minor third higher than the one below it.
+    """
+
+    return 2.0 ** (3 * step / 12.0)
+
+
+def _wood_tap(freq, seed, length=0.08):
+    """
+    One short, dry knock on hollow wood.
+    """
+
+    t = _time(length)
+    body = (
+        np.sin(2 * np.pi * freq * t) + 0.5 * np.sin(2 * np.pi * freq * 1.58 * t)
+    ) * _env(t, 55)
+    tap = _filter(_noise(length, seed), "bandpass", (600, 3000)) * _env(t, 110)
+    return body + tap * 0.35
+
+
+def stair_ping(step):
+    """
+    The front of the next stair step: three quick wooden taps climbing
+    upward, like feet running up stairs. The whole figure is pitched
+    by how high the step is, so the next step always sounds higher
+    than the one you're on. Platforms knock twice on one note, so the
+    two can't be mixed up.
+    """
+
+    base = 300.0 * _stair_pitch(step)
+    total = 0.3
+    wave = sum(
+        _at(_wood_tap(base * ratio, 940 + i), i * 0.075, total) * (0.8 + 0.1 * i)
+        for i, ratio in enumerate((1.0, 1.122, 1.26))
+    )
+    return _finish(wave, 0.45)
+
+
+def stair_land(step):
+    """
+    Landing on a stair step: a hollow wooden thunk with a soft bell
+    note on top. Both rise with every step, so climbing sounds like
+    walking up a scale.
+    """
+
+    pitch = _stair_pitch(step)
+    total = 0.45
+    t = _time(0.3)
+    thunk = (
+        np.sin(2 * np.pi * 140 * pitch * t) + 0.6 * np.sin(2 * np.pi * 300 * pitch * t)
+    ) * _env(t, 16)
+    t = _time(0.08)
+    tap = _filter(_noise(0.08, 950 + step), "bandpass", (500, 2500)) * _env(t, 60)
+    note = _bell(523.3 * pitch, 0.4, 8, 0.2)
+    wave = (
+        _at(thunk, 0.0, total)
+        + _at(tap, 0.0, total) * 0.4
+        + _at(note, 0.02, total) * 0.45
+    )
+    return _finish(wave, 0.6)
+
+
+# ==================================================================
+# Narrow bridges
+# ==================================================================
+
+
+def bridge_ping():
+    """
+    The start of a narrow bridge: a quick rattle of loose wooden planks,
+    four uneven clacks, with a thin rope creak after them.
+    """
+
+    total = 0.4
+    wave = np.zeros(len(_time(total)))
+    for i, (offset, freq) in enumerate(
+        ((0.0, 240), (0.05, 265), (0.085, 230), (0.13, 255))
+    ):
+        wave += _at(_wood_tap(freq, 960 + i, 0.06), offset, total) * (1.0 - 0.12 * i)
+    t = _time(0.18)
+    creak = _filter(_noise(0.18, 965), "bandpass", (700, 1100)) * _swell(t)
+    creak += 0.3 * _sweep(820, 760, t) * _swell(t)
+    wave += _at(creak, 0.2, total) * 0.4
+    return _finish(wave, 0.45)
+
+
+def gap_ping():
+    """
+    The gap under a bridge: a hollow, low moan of wind rising out of a
+    deep drop. Smooth and airy, nothing like the swarm's buzz.
+    """
+
+    duration = 0.6
+    t = _time(duration)
+    moan = _filter(_noise(duration, 970), "bandpass", (140, 520)) * _swell(t)
+    hum = _sweep(118, 96, t) * _swell(t)
+    whistle = _filter(_noise(duration, 971), "bandpass", (900, 1300)) * _swell(t)
+    wave = moan + 0.35 * hum + 0.15 * whistle
+    return _finish(wave, 0.42)
+
+
+def bridge_enter():
+    """
+    Stepping onto a bridge: a low, hollow plank thunk and a creak as
+    the bridge takes your weight.
+    """
+
+    total = 0.5
+    t = _time(0.3)
+    thunk = (np.sin(2 * np.pi * 110 * t) + 0.6 * np.sin(2 * np.pi * 235 * t)) * _env(
+        t, 15
+    )
+    t = _time(0.25)
+    creak = _filter(_noise(0.25, 975), "bandpass", (650, 1050)) * _swell(t)
+    creak += 0.3 * _sweep(700, 640, t) * _swell(t)
+    wave = _at(thunk, 0.0, total) + _at(creak, 0.12, total) * 0.45
+    return _finish(wave, 0.5)
+
+
+def bridge_wind():
+    """
+    The wind while you're on a bridge, looped: wide and open, blowing
+    on both sides of you. Left and right are built from different
+    noise and gust at different rates, so the wind seems to wrap
+    around your head rather than sit in the middle of it.
+    """
+
+    def side(duration, seed, gust_hz, phase):
+        t = _time(duration)
+        low = _filter(_noise(duration, seed), "bandpass", (220, 1300))
+        high = _filter(_noise(duration, seed + 1), "bandpass", (1600, 4200))
+        gust = 0.6 + 0.4 * np.sin(2 * np.pi * gust_hz * t + phase)
+        return (low * 0.75 + high * 0.2) * gust
+
+    def make(duration):
+        return _stereo(side(duration, 980, 0.21, 0.0), side(duration, 990, 0.29, 2.1))
+
+    return _finish(_loopable(make, 8.0, overlap=1.0), 0.3)
+
+
+def bridge_edge():
+    """
+    You're drifting toward the edge of a bridge: a short, smooth
+    warning tone falling from high to lower. It plays in the ear of
+    the edge you're close to, so turn the other way.
+    """
+
+    t = _time(0.13)
+    tone = _sweep(880, 660, t) + 0.25 * _sweep(1760, 1320, t)
+    return _finish(tone * _env(t, 14, 0.004), 0.35)

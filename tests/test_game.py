@@ -15,9 +15,11 @@ DT = 1 / 60
 class FakeSounds:
     def __init__(self):
         self.played = []
+        self.pans = []
 
-    def play(self, name, pan=0.0, volume=1.0, loops=0):
+    def play(self, name, pan=0.0, volume=1.0, loops=0, fade_ms=0):
         self.played.append(name)
+        self.pans.append((name, pan))
         return None
 
     def play_footstep(self, level):
@@ -30,6 +32,9 @@ class FakeSounds:
         self.played.append(("ping", kind, round(pan, 2), behind))
 
     def stop_channel(self, channel):
+        pass
+
+    def fade_channel(self, channel, ms):
         pass
 
     def stop_all(self):
@@ -773,3 +778,146 @@ def test_autopilot_jumps_walls_and_climbs_platforms():
     run(g, 30.0)
     assert g.platforms_climbed == 1
     assert not g.over
+
+
+# ------------------------------------------------------------------
+# Staircases
+# ------------------------------------------------------------------
+
+
+def climb_stairs(g, jumps=10, seconds=200.0):
+    """
+    Play like a careful player: jump on every double beep.
+    """
+
+    beeps = 0
+    for _ in range(round(seconds / DT)):
+        before = g.sounds.count("jump_cue")
+        g.update(DT)
+        if g.sounds.count("jump_cue") > before:
+            g.jump()
+            beeps += 1
+        if g.over or beeps > jumps and g.on_platform is None:
+            break
+    return beeps
+
+
+def test_climb_a_staircase_step_by_step():
+    for speed in (1, 10, 30):
+        g = make_game(seed=3)
+        g.speed = speed
+        g._place_stairs(game.velocity(speed), 150)
+        steps = [t for t in g.things if t.kind == "stair"]
+        count = len(steps)
+        assert config.STAIR_STEPS[0] <= count <= config.STAIR_STEPS[1]
+        climb_stairs(g, jumps=count, seconds=400.0)
+        assert not g.over, speed
+        lands = [n for n in g.sounds.played if str(n).startswith("stair_land_")]
+        # One landing per step, each a step higher than the last.
+        assert lands == [f"stair_land_{i}" for i in range(count)], speed
+        assert run_until(g, "platform_drop", 120.0), speed
+        assert g.stairs_climbed == 1
+        assert g.powerups_collected == 1  # the prize on the top step
+
+
+def test_not_jumping_the_next_step_costs_a_life():
+    g = make_game()
+    g.lives = 2
+    g.speed = 10
+    g._place_stairs(game.velocity(10), 15)
+    g.jump()
+    run(g, 2.2)
+    assert g.on_platform is not None and g.on_platform.extra["step"] == 0
+    run(g, 10.0)  # no more jumping
+    assert g.lives == 1
+    assert "riser" in [k for k, v in Game._CAUSES.items() if v in g.speech.history[-1]]
+
+
+def test_only_the_next_step_up_knocks():
+    g = make_game()
+    g.speed = 10
+    g._place_stairs(game.velocity(10), 40)
+    run(g, 1.0)
+    knocks = {p[1] for p in g.sounds.played if isinstance(p, tuple)}
+    assert "stair_0" in knocks
+    assert not any(k.startswith("stair_") and k != "stair_0" for k in knocks)
+
+
+def test_stairs_unlock_at_level_sixteen_and_are_introduced_once():
+    g = spawning_game()
+    g.lives = 999
+    g.speed = 20
+    g.toggle_autopilot()
+    g.run_time = config.STAIRS_START_SECONDS
+    for _ in range(60 * 240):
+        g.update(DT)
+    assert g.stairs_on and g.stairs_met > 0
+    assert g.level >= 16
+    intros = [t for t in g.speech.history if t.startswith("New: staircases")]
+    assert len(intros) == 1
+
+
+# ------------------------------------------------------------------
+# Narrow bridges
+# ------------------------------------------------------------------
+
+
+def test_walk_across_a_bridge_when_centered():
+    for speed in (1, 10, 30):
+        g = make_game()
+        g.speed = speed
+        g._place_bridge(game.velocity(speed), 30)
+        run(g, 30 / game.velocity(speed) + config.BRIDGE_WALK_SECONDS + 3.0)
+        assert not g.over, speed
+        assert g.bridges_crossed == 1
+        assert "bridge_enter" in g.sounds.played
+        assert "bridge_wind" in g.sounds.played
+        assert g.on_bridge is None
+
+
+def test_drifting_toward_an_edge_warns_in_that_ear_then_falls():
+    g = make_game()
+    g.speed = 10
+    g._place_bridge(game.velocity(10), 5)
+    run(g, 1.5)
+    assert g.on_bridge is not None
+    run(g, 3.0, turn=1)  # drift right
+    edges = [pan for name, pan in g.sounds.pans if name == "bridge_edge"]
+    assert edges and all(pan > 0 for pan in edges)
+    assert g.over
+    assert "bridge" in g.game_over_reason
+
+
+def test_gap_is_too_wide_to_walk_around():
+    g = make_game()
+    g.speed = 10
+    g._place_bridge(game.velocity(10), 40)
+    g.x += config.BRIDGE_HALF_WIDTH + 10
+    run(g, 10.0)
+    assert g.over and "bridge" in g.game_over_reason
+
+
+def test_bridge_changes_are_never_spoken():
+    g = make_game()
+    g.speed = 10
+    g._place_bridge(game.velocity(10), 30)
+    said = len(g.speech.history)
+    run(g, 30 / game.velocity(10) + config.BRIDGE_WALK_SECONDS + 3.0)
+    assert g.bridges_crossed == 1
+    assert len(g.speech.history) == said
+
+
+def test_autopilot_crosses_bridges_and_climbs_stairs():
+    for speed in (5, 15, 30):
+        g = make_game(seed=speed)
+        g.speed = speed
+        g.toggle_autopilot()
+        g._place_bridge(game.velocity(speed), 120)
+        g.x += 4.0  # start off the bridge's line
+        run(g, 120 / game.velocity(speed) + config.BRIDGE_WALK_SECONDS + 4.0)
+        assert g.bridges_crossed == 1 and not g.over, speed
+
+        g._place_stairs(game.velocity(speed), 120)
+        g.x += 3.0
+        run(g, 60.0)
+        assert g.stairs_climbed == 1 and not g.over, speed

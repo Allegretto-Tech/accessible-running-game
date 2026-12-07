@@ -159,6 +159,17 @@ def test_autopilot_reaches_walls_and_platforms(long_games):
         assert g.platforms_climbed > 0, _label(stats)
 
 
+def test_autopilot_handles_stairs_and_bridges(long_games):
+    for stats in long_games:
+        g = stats["game"]
+        assert g.stairs_met > 0 and g.bridges_met > 0, _label(stats)
+        # Every one met is climbed or crossed, bar one still underway.
+        assert g.stairs_climbed >= g.stairs_met - 1, _label(stats)
+        assert g.bridges_crossed >= g.bridges_met - 1, _label(stats)
+        falls = [t for t in g.speech.history if "fell off the bridge" in t]
+        assert not falls, _label(stats)
+
+
 def test_world_stays_small_in_long_games(long_games):
     for stats in long_games:
         assert stats["max_things"] < 40, _label(stats)
