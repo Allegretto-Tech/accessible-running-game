@@ -1248,3 +1248,15 @@ def test_car_and_rocket_backgrounds_are_true_stereo():
     # So is the rocket's roar.
     for recipe in (synth.rocket_engine, synth.rocket_descent, synth.rocket_launch):
         assert correlation(recipe()) < 0.97
+
+
+def test_running_footsteps_start_at_speed_twenty_one():
+    from accessible_running_game import sounds
+
+    bank = sounds.SoundBank.__new__(sounds.SoundBank)
+    bank._step_count = 0
+    bank.play = lambda name, *args: name
+    assert config.RUN_SPEED == 21
+    assert bank.play_footstep(20, "grass").startswith("grass_walk_")
+    assert bank.play_footstep(21, "grass").startswith("grass_run_")
+    assert bank.play_footstep(13).startswith("default_walk_")

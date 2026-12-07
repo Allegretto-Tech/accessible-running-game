@@ -22,7 +22,7 @@ Speed works like a treadmill. It goes from 0, standing still, up to 30, a full s
 
 Every speed change plays a short tick whose pitch matches your speed, low for slow and high for fast. Once you stop changing speed, the new speed is spoken once, so holding W says one number instead of thirty. Hitting a limit plays a dull bonk.
 
-Each footstep moves you a whole step on the grid. At speed 1 you take one step per second and each step covers 3 squares. At speed 30 you take one step every 0.3 seconds and each step covers 10 squares. Speeds in between scale smoothly. You glide forward between footsteps, so sounds around you fade in and out smoothly instead of jumping. Speeds 1 to 12 use a heel-and-toe walking footstep, and speeds 13 to 30 use a punchier running footstep.
+Each footstep moves you a whole step on the grid. At speed 1 you take one step per second and each step covers 3 squares. At speed 30 you take one step every 0.3 seconds and each step covers 10 squares. Speeds in between scale smoothly. You glide forward between footsteps, so sounds around you fade in and out smoothly instead of jumping. Speeds 1 to 20 use a heel-and-toe walking footstep, and speeds 21 to 30 use a punchier running footstep, which is about where a real person stops speed-walking and breaks into a run.
 
 ## Ground textures
 

@@ -301,8 +301,8 @@ def _sound_items(app):
         return play
 
     return [
-        ("Walking footsteps", "Your feet at speeds 1 to 12.", steps(6)),
-        ("Running footsteps", "Your feet at speeds 13 to 30.", steps(22)),
+        ("Walking footsteps", "Your feet at speeds 1 to 20.", steps(6)),
+        ("Running footsteps", "Your feet at speeds 21 to 30.", steps(22)),
         *grounds,
         (
             "Speeding up",

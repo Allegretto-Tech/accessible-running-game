@@ -27,7 +27,10 @@ SLOW_SQUARES_PER_STEP = 3.0
 FAST_SQUARES_PER_STEP = 10.0
 
 # Speeds at or above this use the running footstep instead of walking.
-RUN_SPEED = 13
+# Real people keep walking, just faster and faster, well past a gentle
+# jog's pace, so the switch to a running stride comes two thirds of the
+# way up the speed range.
+RUN_SPEED = 21
 
 # The ground under your feet. "default" is the original gravel path.
 # Every so often (a random number of seconds between the two values,
