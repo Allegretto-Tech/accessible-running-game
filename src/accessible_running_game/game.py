@@ -246,6 +246,8 @@ HELP_TEXT = (
     "R speaks your rockets. To launch one, get to speed 30, press Space to jump, "
     "then press R while you're in the air. While you fly, press Space for a boost "
     "of 20 more seconds, up to 2 minutes in all. "
+    "While you're in a car or a rocket, W, A, S, D, and the arrow keys are locked, "
+    "and the level timer pauses until you're back on your feet. "
     "The game gets harder the longer you play, with a new level every 2 minutes. "
     "From 10 minutes on, a deep hum is a wall too wide to walk around. "
     "From 20 minutes on, hollow knocks are a platform over a swarm of obstacles. "
@@ -463,6 +465,15 @@ class Game:
         return self.car is not None and self.car["phase"] in CAR_MOVING_PHASES
 
     @property
+    def controls_locked(self):
+        """
+        True while a car or a rocket has you: W, A, S, D, and the arrow
+        keys do nothing, and the level timer is paused.
+        """
+
+        return self.car is not None or self.rocketing
+
+    @property
     def invincible(self):
         """
         Nothing can hurt you while you're safe after a crash, or at
@@ -513,8 +524,8 @@ class Game:
         talking thirty times a second.
         """
 
-        if self.over or self.car is not None:
-            # The car moves you; your own legs are resting.
+        if self.over or self.controls_locked:
+            # The car or rocket moves you; your own legs are resting.
             return
 
         if delta > 0:
@@ -1090,6 +1101,23 @@ class Game:
             self.sounds.fade_channel(self.parked["channel"], 500)
             self.parked = None
 
+    def locked_key(self):
+        """
+        A movement or steering key pressed while a car or rocket has
+        you: a soft bonk, and a reminder that doesn't pile up.
+        """
+
+        if self.over:
+            return
+        self.sounds.play("speed_blocked", volume=0.6)
+        what = "the car" if self.car is not None else "the rocket"
+        self.speech.say(
+            f"Movement keys are locked while you're in {what}.",
+            key="locked",
+            replace=True,
+            max_age=2.0,
+        )
+
     def speak_help(self):
         self.speech.say(HELP_TEXT, key="help", priority=NORMAL, replace=True)
 
@@ -1271,14 +1299,20 @@ class Game:
             return
 
         self.time += dt
-        if self.speed > 0 or self.airborne or self.driving:
+        # The level timer counts time spent moving on your own feet. It
+        # pauses for car rides and rocket flights, and picks up where it
+        # left off when they end.
+        if (self.speed > 0 or self.airborne) and not self.controls_locked:
             self.run_time += dt
         self._check_level()
 
         # On autopilot the computer steers, but holding A or D still
-        # nudges you yourself. In a car, autopilot always drives.
+        # nudges you yourself. In a car, autopilot always drives, and
+        # in a car or a rocket your own steering is locked.
         if self.car is not None:
             turn = self._autopilot_turn() if self.driving else 0
+        elif self.controls_locked:
+            turn = 0
         elif self.autopilot and not turn:
             turn = self._autopilot_turn()
 
@@ -2481,6 +2515,8 @@ _SPEED_KEYS = {
 }
 _LEFT_KEYS = (pygame.K_a, pygame.K_LEFT)
 _RIGHT_KEYS = (pygame.K_d, pygame.K_RIGHT)
+# Everything that moves or steers you: locked in a car or a rocket.
+_MOVEMENT_KEYS = (*_SPEED_KEYS, *_LEFT_KEYS, *_RIGHT_KEYS)
 
 
 def run_game(app):
@@ -2535,6 +2571,9 @@ def run_game(app):
                     priority=HIGH,
                     replace=True,
                 )
+            elif key in _MOVEMENT_KEYS and game.controls_locked:
+                held = None
+                game.locked_key()
             elif key in _SPEED_KEYS:
                 delta = _SPEED_KEYS[key]
                 game.change_speed(delta)
@@ -2557,16 +2596,19 @@ def run_game(app):
                 game.speak_help()
 
         # Holding W or S repeats the speed change quickly.
+        if game.controls_locked:
+            held = None
         if held and clock_time >= held[2] and not game.over:
             game.change_speed(held[1], repeat=True)
             held = (held[0], held[1], clock_time + config.SPEED_REPEAT_INTERVAL)
 
         pressed = pygame.key.get_pressed()
         turn = 0
-        if any(pressed[k] for k in _RIGHT_KEYS):
-            turn += 1
-        if any(pressed[k] for k in _LEFT_KEYS):
-            turn -= 1
+        if not game.controls_locked:
+            if any(pressed[k] for k in _RIGHT_KEYS):
+                turn += 1
+            if any(pressed[k] for k in _LEFT_KEYS):
+                turn -= 1
 
         game.update(dt, turn)
         app.draw_status(game)

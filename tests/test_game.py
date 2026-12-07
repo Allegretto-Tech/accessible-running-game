@@ -1155,3 +1155,75 @@ def test_car_stays_still_in_rocket_and_jump_keys():
     g.press_rocket()
     assert not g.airborne and not g.rocketing
     assert "Not while you're in the car" in g.speech.history[-1]
+
+
+# ------------------------------------------------------------------
+# Locked controls and the level timer
+# ------------------------------------------------------------------
+
+
+def test_rocket_locks_speed_and_steering():
+    g = make_game()
+    launch(g)
+    heading = g.heading
+    g.change_speed(-1)
+    run(g, 2.0, turn=1)
+    assert g.speed == 30 and g.heading == heading
+    assert g.controls_locked
+    g.locked_key()
+    assert "locked while you're in the rocket" in g.speech.history[-1]
+    run(g, config.ROCKET_DURATION)
+    assert not g.controls_locked
+    g.change_speed(-1)
+    assert g.speed == 29
+
+
+def test_car_locks_speed_and_steering():
+    g = make_game()
+    g.press_vehicle()
+    assert g.controls_locked
+    for _ in range(round(40 / DT)):
+        g.change_speed(+1)
+        g.update(DT, turn=-1)
+        if g.car is None:
+            break
+    assert g.speed == 0
+    # Only autopilot steered the car; holding A did nothing on its own.
+    g.locked_key()
+    assert "locked while you're in the car" in g.speech.history[-1]
+
+
+def test_level_timer_pauses_for_rockets_and_cars():
+    g = make_game()
+    g.speed = 10
+    run(g, 10.0)
+    before = g.run_time
+    launch(g)
+    while g.rocketing:
+        g.update(DT)
+    assert g.run_time == pytest.approx(before, abs=0.05)
+    g.speed = 10
+    run(g, 5.0)
+    assert g.run_time == pytest.approx(before + 5.0, abs=0.1)
+
+    while g.speed:
+        g.speed -= 1
+    before = g.run_time
+    assert ride_car(g)
+    assert g.run_time == pytest.approx(before, abs=0.01)
+    g.speed = 5
+    run(g, 2.0)
+    assert g.run_time == pytest.approx(before + 2.0, abs=0.05)
+
+
+def test_long_rocket_flight_does_not_skip_a_level():
+    g = make_game()
+    g.speed = 30
+    g.run_time = config.LEVEL_SECONDS - 5.0
+    run(g, 1.0)
+    level = g.level
+    launch(g)
+    for _ in range(5):
+        g.jump()  # boost to the full two minutes
+    run(g, config.ROCKET_MAX_FLIGHT_SECONDS + 1.0)
+    assert not g.rocketing and g.level == level

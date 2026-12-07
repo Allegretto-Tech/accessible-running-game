@@ -844,6 +844,8 @@ HOW_TO_PLAY = (
     "in all. "
     "Multiplier power-ups make your next 10 power-ups count double. Grab another "
     "while it's running and it goes up to triple, then quadruple at most. "
+    "While you're in a car or a rocket, W, A, S, D, and the arrow keys are "
+    "locked, and the level timer pauses until you're back on your feet. "
     "Moving uses energy, and sprinting uses it much faster. Below 50 percent you "
     "get tired and your top speed drops. If energy hits 0, or you hit an obstacle, "
     "you lose a life. You start with one life. "

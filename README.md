@@ -64,6 +64,10 @@ During the ride, autopilot always drives and nothing can hurt you. Obstacles rus
 
 After the 30 seconds, the car slows to a stop, idles for 5 seconds, and shuts off, and you get out with the door opening and closing. You're left standing at speed 0 with the car just behind you, its hot engine ticking as it cools. Run off and it fades into the distance behind you, a little lower in pitch, duller, and quieter, until it's gone. The car uses no energy, and R and Space do nothing while you're with it.
 
+## Locked controls while you ride
+
+While you're in a car or flying a rocket, W, A, S, D, and the arrow keys are locked: the car or rocket is moving you, so you can't change speed or steer. Pressing one plays a soft bonk and a short reminder. That lock lasts from the moment you press V until you step out of the car, and from launch to touchdown for a rocket. Space still boosts a rocket, and E, L, T, R, V, C, and F1 all still work. The level timer also pauses for the whole ride or flight, and picks up exactly where it left off once you're back on your feet, so a car ride or a long rocket flight never skips you past a level.
+
 ## Levels and difficulty
 
 The game starts gentle: at first you'll only ever hear one obstacle in front of you at a time. The longer you play, the harder it gets. Obstacles come closer together, more of them sit right in your path, and more of them can be in earshot at once, up to five. Every 2 minutes a sparkly climbing chime plays and the voice announces your new level, so you can hear yourself making progress. Obstacles stop getting denser at 30 minutes, but the levels keep counting for bragging rights, and game over tells you the level you reached.
