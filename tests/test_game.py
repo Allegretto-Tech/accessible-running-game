@@ -1227,3 +1227,24 @@ def test_long_rocket_flight_does_not_skip_a_level():
         g.jump()  # boost to the full two minutes
     run(g, config.ROCKET_MAX_FLIGHT_SECONDS + 1.0)
     assert not g.rocketing and g.level == level
+
+
+def test_car_and_rocket_backgrounds_are_true_stereo():
+    import numpy as np
+
+    from accessible_running_game import synth
+
+    def correlation(wave):
+        assert wave.ndim == 2 and wave.shape[1] == 2
+        return np.corrcoef(wave[:, 0], wave[:, 1])[0, 1]
+
+    # The engine sits in the middle, with just a little width.
+    for recipe in (synth.car_idle, synth.car_cruise, synth.car_accelerate):
+        assert 0.95 < correlation(recipe()) < 0.9999
+    # The cabin's room tone and the tires are wide.
+    assert correlation(synth.car_cabin()) < 0.3
+    for texture in config.GROUND_TEXTURES:
+        assert correlation(synth.tire_loop(texture)) < 0.6
+    # So is the rocket's roar.
+    for recipe in (synth.rocket_engine, synth.rocket_descent, synth.rocket_launch):
+        assert correlation(recipe()) < 0.97

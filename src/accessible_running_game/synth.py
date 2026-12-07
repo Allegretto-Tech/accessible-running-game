@@ -67,6 +67,27 @@ def _stereo(left, right):
     return np.column_stack((left[:n], right[:n]))
 
 
+def _centre(wave):
+    """
+    A mono wave as stereo, the same in both ears: dead centre.
+    """
+
+    return _stereo(wave, wave) if wave.ndim == 1 else wave
+
+
+def _spread(make, seed, mix=1.0):
+    """
+    Stereo from a noisy recipe make(seed): each ear gets its own random
+    noise, so it sounds wide. mix is how much of each ear is its own;
+    the rest is shared, which pulls the sound back toward the centre.
+    """
+
+    shared = make(seed)
+    left = (1 - mix) * shared + mix * make(seed + 5000)
+    right = (1 - mix) * shared + mix * make(seed + 6000)
+    return _stereo(left, right)
+
+
 def _env(t, decay, attack=0.002):
     """
     A quick fade in (the attack), then an exponential fade out.
@@ -112,10 +133,11 @@ def _bell(freq, duration, decay, brightness=0.35):
 
 def _at(wave, offset, total):
     """
-    Place a wave at a time offset inside a silent buffer.
+    Place a wave (mono or stereo) at a time offset inside a silent
+    buffer.
     """
 
-    out = np.zeros(len(_time(total)))
+    out = np.zeros((len(_time(total)), *np.shape(wave)[1:]))
     start = int(SR * offset)
     end = min(len(out), start + len(wave))
     if end > start:
@@ -916,10 +938,14 @@ def rocket_launch():
 
     total = 1.6
     t = _time(0.25)
-    crackle = _filter(_noise(0.25, 801), "highpass", 2000) * _env(t, 12, 0.001)
+    crackle = (
+        _spread(lambda seed: _filter(_noise(0.25, seed), "highpass", 2000), 801)
+        * _env(t, 12, 0.001)[:, None]
+    )
     t = _time(1.5)
-    roar = _filter(_noise(1.5, 802), "lowpass", 900) * _swell(t)
-    rise = _sweep(80, 600, t, curve=0.8) * _swell(t)
+    roar = _spread(lambda seed: _filter(_noise(1.5, seed), "lowpass", 900), 802, 0.6)
+    roar = roar * _swell(t)[:, None]
+    rise = _centre(_sweep(80, 600, t, curve=0.8) * _swell(t))
     wave = (
         _at(crackle, 0.0, total) * 0.6
         + _at(roar, 0.05, total)
@@ -945,11 +971,21 @@ def _loopable(make, length, overlap=0.4):
 
 
 def _engine_noise(duration, seed):
+    """
+    The rocket's roar, in stereo: the deep rumble mostly shared between
+    your ears, so it sits in the middle and low, and the hiss on top
+    fully separate in each ear, so the roar fills the space around you.
+    """
+
     t = _time(duration)
-    rumble = _filter(_noise(duration, seed), "lowpass", 260)
-    hiss = _filter(_noise(duration, seed + 1), "bandpass", (1200, 4000))
+    rumble = _spread(
+        lambda s: _filter(_noise(duration, s), "lowpass", 260), seed, mix=0.3
+    )
+    hiss = _spread(
+        lambda s: _filter(_noise(duration, s), "bandpass", (1200, 4000)), seed + 1
+    )
     throb = 0.8 + 0.2 * np.sin(2 * np.pi * 3.0 * t)
-    return (rumble * 0.8 + hiss * 0.12) * throb
+    return (rumble * 0.8 + hiss * 0.12) * throb[:, None]
 
 
 def rocket_engine():
@@ -972,12 +1008,12 @@ def rocket_descent():
     duration = config.ROCKET_WARNING_SECONDS
     t = _time(duration)
     fade_out = np.clip((duration - t) / 4.0, 0.25, 1)
-    engine = _engine_noise(duration, 811) * fade_out
+    engine = _engine_noise(duration, 811) * fade_out[:, None]
 
     fall = min(3.5, duration)
     tf = _time(fall)
     whistle = _sweep(1500, 350, tf) * np.clip(tf / 0.3, 0, 1) * 0.12
-    wave = engine + _at(whistle, duration - fall, duration)
+    wave = engine + _at(_centre(whistle), duration - fall, duration)
     return _finish(wave, 0.3)
 
 
@@ -989,10 +1025,14 @@ def rocket_boost():
 
     total = 0.9
     t = _time(0.8)
-    surge = _filter(_noise(0.8, 821), "bandpass", (300, 2500)) * _swell(t)
-    rise = _sweep(250, 1400, t, curve=0.6) * _swell(t)
+    surge = _spread(
+        lambda seed: _filter(_noise(0.8, seed), "bandpass", (300, 2500)), 821, 0.7
+    )
+    surge = surge * _swell(t)[:, None]
+    rise = _centre(_sweep(250, 1400, t, curve=0.6) * _swell(t))
     t = _time(0.2)
-    crackle = _filter(_noise(0.2, 822), "highpass", 3000) * _env(t, 15, 0.001)
+    crackle = _spread(lambda seed: _filter(_noise(0.2, seed), "highpass", 3000), 822)
+    crackle = crackle * _env(t, 15, 0.001)[:, None]
     wave = (
         _at(surge, 0.0, total)
         + _at(rise, 0.0, total) * 0.4
@@ -1332,24 +1372,36 @@ def _wobble(duration, seed, hz=3.0):
     return drift / peak if peak > 0 else drift
 
 
-def _engine(freqs, seed, load=1.0):
+def _engine(freqs, seed, load=1.0, stereo=False):
     """
     Raw engine sound from a firing rate per sample. load (a number or
     an array) is how hard it's working: more load, more growl.
+
+    In stereo, the engine's note is identical in both ears, so it sits
+    dead centre, and the rumbling growl is half shared, half different
+    in each ear: a touch of width and body without pulling the engine
+    off centre.
     """
 
     n = len(freqs)
     phase = 2 * np.pi * np.cumsum(freqs) / SR
     pulse = (0.5 + 0.5 * np.cos(phase)) ** 4
-    rumble = _filter(_noise(n / SR, seed)[:n], "lowpass", 500)
     tone = (
         0.6 * np.sin(phase)
         + 0.35 * np.sin(2 * phase)
         + 0.25 * np.sin(0.5 * phase)
         + 0.12 * np.sin(3 * phase)
-    )
-    growl = rumble * pulse * 2.5 * (0.4 + 0.6 * np.asarray(load))
-    return _filter(tone * (0.6 + 0.4 * pulse) + growl, "lowpass", 1600, order=2)
+    ) * (0.6 + 0.4 * pulse)
+    strength = 2.5 * (0.4 + 0.6 * np.asarray(load))
+
+    def growl(s):
+        return _filter(_noise(n / SR, s)[:n], "lowpass", 500) * pulse * strength
+
+    if stereo:
+        wave = _centre(tone) + _spread(growl, seed, mix=0.6)
+    else:
+        wave = tone + growl(seed)
+    return _filter(wave, "lowpass", 1600, order=2)
 
 
 def _ease(u):
@@ -1388,35 +1440,37 @@ def _engine_raw():
     parts = {}
 
     def idle(d):
-        return _engine(CAR_IDLE_HZ * (1 + 0.025 * _wobble(d, 1701)), 1700, 0.5)
+        f = CAR_IDLE_HZ * (1 + 0.025 * _wobble(d, 1701))
+        return _engine(f, 1700, 0.5, stereo=True)
 
     def cruise(d):
-        return _engine(CAR_CRUISE_HZ * (1 + 0.01 * _wobble(d, 1711)), 1710, 0.8)
+        f = CAR_CRUISE_HZ * (1 + 0.01 * _wobble(d, 1711))
+        return _engine(f, 1710, 0.8, stereo=True)
 
     parts["idle"] = _loopable(idle, 4.0)
     parts["cruise"] = _loopable(cruise, 4.0)
 
     u = _time(config.CAR_ACCEL_SECONDS) / config.CAR_ACCEL_SECONDS
     f, load = _accel_curve(u)
-    parts["accelerate"] = _engine(f, 1720, load)
+    parts["accelerate"] = _engine(f, 1720, load, stereo=True)
 
     u = _time(config.CAR_BRAKE_SECONDS) / config.CAR_BRAKE_SECONDS
     f = CAR_IDLE_HZ + (CAR_CRUISE_HZ - CAR_IDLE_HZ) * (1 - u) ** 1.5
-    parts["decelerate"] = _engine(f, 1730, 0.3)
+    parts["decelerate"] = _engine(f, 1730, 0.3, stereo=True)
 
     # The engine catching after the starter: a stumble up past idle,
     # then settling down to it.
     t = _time(0.9)
     f = CAR_IDLE_HZ + 22 * np.exp(-(((t - 0.22) / 0.12) ** 2)) - 14 * np.exp(-t / 0.06)
-    catch = _engine(np.maximum(f, 8.0), 1740, 1.0)
-    parts["catch"] = catch * np.clip(t / 0.03, 0, 1)
+    catch = _engine(np.maximum(f, 8.0), 1740, 1.0, stereo=True)
+    parts["catch"] = catch * np.clip(t / 0.03, 0, 1)[:, None]
 
     # Shutting off: the firing slows to a stop and the engine shudders.
     duration = 1.1
     t = _time(duration)
     u = t / duration
     f = 6.0 + (CAR_IDLE_HZ - 6.0) * (1 - u) ** 0.7
-    parts["shutoff"] = _engine(f, 1750, 0.6) * (1 - u) ** 1.2
+    parts["shutoff"] = _engine(f, 1750, 0.6, stereo=True) * ((1 - u) ** 1.2)[:, None]
     return parts
 
 
@@ -1441,8 +1495,9 @@ def _engine_out(name, loop=False):
     wave = _engine_parts()[name].copy()
     if not loop:
         fade = int(SR * 0.004)
-        wave[:fade] *= np.linspace(0, 1, fade)
-        wave[-fade:] *= np.linspace(1, 0, fade)
+        ramp = np.linspace(0, 1, fade)[:, None]
+        wave[:fade] *= ramp
+        wave[-fade:] *= ramp[::-1]
     return wave.astype(np.float32)
 
 
@@ -1498,7 +1553,7 @@ def car_ignition():
 
     catch = _engine_parts()["catch"]
     total = crank + len(catch) / SR
-    wave = _at(starter, 0.0, total) + _at(catch, crank - 0.05, total)
+    wave = _at(_centre(starter), 0.0, total) + _at(catch, crank - 0.05, total)
     return _finish(wave, min(0.42, np.max(np.abs(wave))))
 
 
@@ -1515,8 +1570,8 @@ def car_shutoff():
     click = _filter(_noise(0.03, 1771), "highpass", 2500) * _env(t, 250)
     wave = (
         _at(_engine_parts()["shutoff"], 0.0, total)
-        + _at(shudder, 1.0, total) * 0.12
-        + _at(click, 1.35, total) * 0.1
+        + _at(_centre(shudder), 1.0, total) * 0.12
+        + _at(_centre(click), 1.35, total) * 0.1
     )
     return _finish(wave, np.max(np.abs(wave)))
 
@@ -1582,34 +1637,44 @@ def car_door_close():
 
 def car_cabin():
     """
-    Inside the car: the muffled roar of the road coming through the
-    floor, with a low boom from the cabin itself. Looped.
+    Inside the car, the room tone: the road's roar coming through the
+    doors and floor, slightly muffled, with a low boom from the cabin
+    itself. Looped. The roar is completely different in each ear, and
+    swells at a different pace on each side, so it's wide and wraps
+    around you, the way a closed car sounds from the inside. The boom
+    stays in the middle.
     """
 
     def make(d):
         t = _time(d)
-        road = _filter(_noise(d, 1800), "lowpass", 450)
-        boom = _filter(_noise(d, 1801), "bandpass", (70, 150))
-        return (road + 0.5 * boom) * (0.85 + 0.15 * np.sin(2 * np.pi * 0.17 * t))
+        road = _spread(lambda s: _filter(_noise(d, s), "lowpass", 600, order=2), 1800)
+        boom = _centre(_filter(_noise(d, 1801), "bandpass", (70, 150)))
+        sway = _stereo(
+            0.85 + 0.15 * np.sin(2 * np.pi * 0.17 * t),
+            0.85 + 0.15 * np.sin(2 * np.pi * 0.23 * t + 1.3),
+        )
+        return (road + 0.5 * boom) * sway
 
     return _finish(_loopable(make, 6.0, overlap=1.0), 0.16)
 
 
-def _tire_layer(texture, d):
+def _tire_layer(texture, d, offset=0):
     """
     What a texture adds to the rolling roar of tires, at top speed.
+    offset changes the random noise, so the left and right wheels can
+    each have their own.
     """
 
     t = _time(d)
     n = len(t)
-    rng = np.random.default_rng(1810 + len(texture))
+    rng = np.random.default_rng(1810 + len(texture) + offset)
 
     def specks(rate, band, seed):
         """Random little impacts, like stones under the tread."""
         hits = np.zeros(n)
         count = int(rate * d)
         hits[rng.integers(0, n, count)] = rng.uniform(0.3, 1.0, count)
-        return _filter(hits, "bandpass", band) * 6.0
+        return _filter(hits, "bandpass", band) * 6.0  # seed: see rng above
 
     def thumps(rate, hz=110):
         """Regular bumps: planks, seams, or joints."""
@@ -1623,30 +1688,37 @@ def _tire_layer(texture, d):
             specks(8, (40, 200), 3), "lowpass", 200
         )
     if texture == "wood":
-        return thumps(18) * 0.6 + 0.4 * _filter(_noise(d, 1820), "bandpass", (200, 600))
+        wood = _filter(_noise(d, 1820 + offset), "bandpass", (200, 600))
+        return thumps(18) * 0.6 + 0.4 * wood
     if texture == "metal":
         hum = np.sin(2 * np.pi * 420 * t) + 0.5 * np.sin(2 * np.pi * 840 * t)
         return hum * (0.6 + 0.4 * np.sin(2 * np.pi * 30 * t)) * 0.25
     if texture == "tile":
-        hiss = _filter(_noise(d, 1830), "bandpass", (2000, 6000)) * 0.5
+        hiss = _filter(_noise(d, 1830 + offset), "bandpass", (2000, 6000)) * 0.5
         return hiss + thumps(12, 900) * 0.25
     if texture == "grass":
-        swish = _filter(_noise(d, 1840), "bandpass", (1500, 7000))
-        return swish * (0.6 + 0.4 * _wobble(d, 1841, 4.0))
+        swish = _filter(_noise(d, 1840 + offset), "bandpass", (1500, 7000))
+        return swish * (0.6 + 0.4 * _wobble(d, 1841 + offset, 4.0))
     # concrete: a steady roar with a thump-thump at every expansion joint.
-    roar = _filter(_noise(d, 1850), "bandpass", (200, 3000)) * 0.4
+    roar = _filter(_noise(d, 1850 + offset), "bandpass", (200, 3000)) * 0.4
     return roar + thumps(1.0, 70) * 0.8 + _at(thumps(1.0, 70), 0.12, d)[:n] * 0.6
 
 
 def tire_loop(texture):
     """
     The tires rolling over a ground texture at speed, looped. The game
-    turns it up and down with the car's speed.
+    turns it up and down with the car's speed. Stereo: the left and
+    right wheels each roll over their own bits of ground, so the noise
+    comes from both sides of you. Regular bumps, like planks and
+    joints, hit both sides together.
     """
 
     def make(d):
-        roll = _filter(_noise(d, 1860), "lowpass", 900)
-        return roll * 0.8 + _tire_layer(texture, d) * 0.5
+        def wheel(offset):
+            roll = _filter(_noise(d, 1860 + offset), "lowpass", 900)
+            return roll * 0.8 + _tire_layer(texture, d, offset) * 0.5
+
+        return _stereo(wheel(0), wheel(5000))
 
     # Levelled by average loudness rather than peak, so crackly
     # textures aren't quieter than smooth ones, with a soft limiter so

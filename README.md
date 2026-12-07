@@ -112,6 +112,8 @@ You start with one life and can hold up to 10. Hitting an obstacle or running ou
 
 Every sound is generated from mathematics when the game starts, in `src/accessible_running_game/synth.py`. There are no audio files. Sounds are built from sine waves, sawtooth waves, pitch sweeps, and seeded random noise, shaped with Butterworth filters from scipy and volume envelopes from numpy. Seeding the noise means the game sounds the same every time.
 
+Most sounds are mono and placed around you with equal-power panning. The long background sounds of the car and the rocket are true stereo instead, with a different left and right ear. The car's engine note is the same in both ears, so it sits low and dead centre, with just a little width in its rumble. The cabin's room tone is completely different in each ear and slightly muffled, so it wraps around you like the inside of a closed car. The tires roll differently under each side of you. The rocket's deep roar stays mostly in the middle while its hiss spreads wide, during the launch, the flight, boosts, and the descent. Obstacles rushing past the car and the parked car's ticking stay mono, because they need to sound like they're at one spot.
+
 ## Speech
 
 Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite queue in `speech.py`. Only one sentence is given to the voice at a time, so nothing gets cut off mid-word. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. Urgent news, like losing a life, jumps ahead of the line. And news that has gone stale, like a speed that already changed again, is dropped.
