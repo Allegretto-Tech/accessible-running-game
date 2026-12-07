@@ -16,14 +16,19 @@ class FakeSounds:
     def __init__(self):
         self.played = []
         self.pans = []
+        self.steps = []
 
     def play(self, name, pan=0.0, volume=1.0, loops=0, fade_ms=0):
         self.played.append(name)
         self.pans.append((name, pan))
         return None
 
-    def play_footstep(self, level):
+    def play_footstep(self, level, texture="default"):
         self.played.append("footstep")
+        self.steps.append(texture)
+
+    def play_landing(self, texture="default"):
+        self.played.append(f"land_{texture}")
 
     def play_speed_change(self, level, up):
         self.played.append(f"speed_{level}")
@@ -134,7 +139,7 @@ def test_jump_doubles_distance_and_avoids_obstacles():
     assert g.distance == pytest.approx(2 * 2 * game.velocity(10), rel=0.02)
     assert g.lives == 1 and not g.over
     assert g.obstacles_jumped == 1
-    assert "jump_takeoff" in g.sounds.played and "jump_land" in g.sounds.played
+    assert "jump_takeoff" in g.sounds.played and "land_default" in g.sounds.played
     assert g.speed == 10
 
 
@@ -350,6 +355,12 @@ def test_sound_bank_builds():
             assert len(bank._sounds) > 80
             bank.play_object("obstacle", -0.5, 0.5, False)
             bank.play_footstep(20)
+            for texture in config.GROUND_TEXTURES:
+                for level in (5, 25):
+                    bank.play_footstep(level, texture)
+                assert f"{texture}_land" in bank._sounds
+                assert f"{texture}_walk_3" in bank._sounds
+                assert f"{texture}_run_3" in bank._sounds
     finally:
         pygame.quit()
 
@@ -921,3 +932,70 @@ def test_autopilot_crosses_bridges_and_climbs_stairs():
         g.x += 3.0
         run(g, 60.0)
         assert g.stairs_climbed == 1 and not g.over, speed
+
+
+# ------------------------------------------------------------------
+# Ground textures
+# ------------------------------------------------------------------
+
+
+def test_ground_changes_every_twenty_to_sixty_seconds_of_moving():
+    g = make_game(seed=4)
+    run(g, 120.0)  # standing still: the ground never changes
+    assert g.ground == "default"
+
+    g.speed = 5
+    grounds, changes, last = ["default"], [], 0.0
+    for i in range(round(1200 / DT)):
+        g.update(DT)
+        if g.ground != grounds[-1]:
+            changes.append(i * DT - last)
+            last = i * DT
+            grounds.append(g.ground)
+    assert all(a != b for a, b in zip(grounds, grounds[1:], strict=False))  # always a new one
+    assert set(grounds) == set(config.GROUND_TEXTURES)  # default included
+    low, high = config.GROUND_CHANGE_SECONDS
+    assert all(low - 0.1 <= gap <= high + 0.1 for gap in changes[1:])
+
+
+def test_ground_change_is_silent_and_does_not_change_the_game():
+    a, b = make_game(seed=5), make_game(seed=5)
+    b.next_ground_change = 0.5  # b's ground changes early, a's doesn't
+    for g in (a, b):
+        g.speed = 8
+        run(g, 3.0)
+    assert a.ground == "default" and b.ground != "default"
+    assert a.speech.history == b.speech.history
+    assert a.rng.random() == b.rng.random()
+
+
+def test_footsteps_and_landings_use_the_ground():
+    g = make_game()
+    g.ground = "grass"
+    g.change_speed(+1)
+    run(g, 2.0)
+    assert set(g.sounds.steps) == {"grass"}
+    g.jump()
+    run(g, 2.2)
+    assert "land_grass" in g.sounds.played
+
+
+def test_platforms_stairs_and_bridges_are_wooden():
+    g = make_game()
+    g.ground = "metal"
+    g.speed = 10
+    g._place_platform(game.velocity(10), 15)
+    g.jump()
+    run(g, 2.2)
+    g.sounds.steps.clear()
+    run(g, 2.0)
+    assert g.on_platform is not None and set(g.sounds.steps) == {"wood"}
+
+    g = make_game()
+    g.ground = "tile"
+    g.speed = 10
+    g._place_bridge(game.velocity(10), 5)
+    run(g, 1.5)
+    g.sounds.steps.clear()
+    run(g, 2.0)
+    assert g.on_bridge is not None and set(g.sounds.steps) == {"wood"}

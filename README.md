@@ -24,6 +24,10 @@ Every speed change plays a short tick whose pitch matches your speed, low for sl
 
 Each footstep moves you a whole step on the grid. At speed 1 you take one step per second and each step covers 3 squares. At speed 30 you take one step every 0.3 seconds and each step covers 10 squares. Speeds in between scale smoothly. You glide forward between footsteps, so sounds around you fade in and out smoothly instead of jumping. Speeds 1 to 12 use a heel-and-toe walking footstep, and speeds 13 to 30 use a punchier running footstep.
 
+## Ground textures
+
+The ground under your feet changes as you run. You start on the default gravel path, and every 20 to 60 seconds of moving (a fresh random time each change), you cross onto a different texture. The textures are default, rocks, wood, metal, tile, grass, and concrete, and default is part of the rotation, so you'll come back to it. Each one has its own walking step, running step, and jump landing: rocks sound like loose pebbles clicking, wood knocks hollow like a boardwalk, metal clanks and rings like a steel grate, tile clicks sharp and glassy, grass swishes softly, and concrete is a flat, dry slap. The voice never announces a change; you hear it in your feet. Platforms, staircases, and bridges are always wooden, whatever the ground around them is. Learn game sounds has an entry for every texture.
+
 ## Obstacles and jumping
 
 Obstacles make a rough, buzzing double pulse. They are placed in stereo around you, relative to the way you are facing. If one sounds like it's on your right, turn left. If it sounds like it's on your left, turn right. They ping faster and louder as you get closer, like a parking sensor, and anything behind you sounds muffled and quieter. A soft click plays every 15 degrees you turn.
@@ -62,7 +66,7 @@ From 10 minutes on, some obstacles are walls. A wall sounds like a deep, low fog
 
 ## Platforms
 
-From 20 minutes on, you'll meet platforms. A platform is a raised walkway sitting over a big swarm of obstacles, which sounds like a crowd of buzzes all at once, and the swarm spreads far wider than the platform, so you can't walk around it. The front edge of the platform knocks like a wooden stage, two hollow knocks at a time. Turn toward the knocks so you're lined up with the middle, then jump on the double beep. You land with a hollow wooden boom, and while you're up top your footsteps sound woody and the swarm buzzes muffled, below you.
+From 20 minutes on, you'll meet platforms. A platform is a raised walkway sitting over a big swarm of obstacles, which sounds like a crowd of buzzes all at once, and the swarm spreads far wider than the platform, so you can't walk around it. The front edge of the platform knocks like a wooden stage, two hollow knocks at a time. Turn toward the knocks so you're lined up with the middle, then jump on the double beep. You land with a hollow wooden boom, and while you're up top your footsteps are wooden and the swarm buzzes muffled, below you.
 
 Stay in the middle. If you drift near an edge, a dry wooden creak plays in the ear of that edge, so turn the other way. Step off a side and you fall into the swarm with a falling whistle. Keep running and you hop down off the far end with a little slide and a soft landing, safely past the swarm. There's always a power-up waiting on top, as a reward for the climb. Running into the front of the platform on foot, or into the swarm, costs a life.
 

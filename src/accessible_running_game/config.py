@@ -29,6 +29,14 @@ FAST_SQUARES_PER_STEP = 10.0
 # Speeds at or above this use the running footstep instead of walking.
 RUN_SPEED = 13
 
+# The ground under your feet. "default" is the original gravel path.
+# Every so often (a random number of seconds between the two values,
+# counting only time you're moving) the ground quietly changes to a
+# different texture. Platforms, stairs, and bridges are always wood.
+GROUND_TEXTURES = ("default", "rocks", "wood", "metal", "tile", "grass", "concrete")
+GROUND_CHANGE_SECONDS = (20.0, 60.0)
+RAISED_TEXTURE = "wood"
+
 # Holding W or S: wait this long, then repeat this often.
 SPEED_REPEAT_DELAY = 0.35
 SPEED_REPEAT_INTERVAL = 0.07

@@ -217,6 +217,191 @@ def footstep_run(variant):
 
 
 # ==================================================================
+# Ground textures
+# ==================================================================
+#
+# Every ground texture has three sounds: a walking step, a running
+# step, and a jump landing. "default" is the original gravel path
+# (footstep_walk, footstep_run, and jump_land). The others are built
+# the same way, a body thud plus the texture's own character:
+#
+#     rocks     loose pebbles clicking against each other
+#     wood      hollow, tonal knocks, like a boardwalk
+#     metal     a ringing clank, like a steel grate
+#     tile      sharp, glassy heel clicks
+#     grass     soft swishes, almost no thud
+#     concrete  a flat, dry slap with a gritty scrape
+#
+# Peak volumes match the default steps (walk 0.55, run 0.6, land
+# 0.75 or less), so no ground ever jumps out of the mix.
+
+STEP_PEAKS = {"walk": 0.55, "run": 0.6, "land": 0.7}
+
+
+def _thud(start_hz, end_hz, decay, length=0.15):
+    t = _time(length)
+    return _sweep(start_hz, end_hz, t, curve=2.0) * _env(t, decay)
+
+
+def _kind_shape(kind):
+    """
+    (pitch factor, total length) for a walking step, running step, or
+    landing. Running steps are higher and shorter, landings lower and
+    longer.
+    """
+
+    return {"walk": (1.0, 0.26), "run": (1.25, 0.18), "land": (0.8, 0.5)}[kind]
+
+
+def _ground_rocks(kind, variant):
+    pitch, total = _kind_shape(kind)
+    pitch *= 1.0 - 0.04 * variant
+    rng = np.random.default_rng(1100 + 10 * variant + len(kind))
+    wave = _at(_thud(120 * pitch, 50 * pitch, 34), 0.0, total) * 0.8
+    if kind == "land":
+        wave += _at(_thud(110 * pitch, 45 * pitch, 26), 0.035, total) * 0.6
+    count, spread = {"walk": (4, 0.12), "run": (6, 0.08), "land": (9, 0.2)}[kind]
+    for i in range(count):
+        t = _time(0.03)
+        click = _filter(_noise(0.03, 1150 + 7 * i + variant), "bandpass", (1800, 6000))
+        click = click * _env(t, 260, 0.0005)
+        click += 0.5 * np.sin(2 * np.pi * rng.uniform(2200, 3800) * t) * _env(t, 140)
+        when = 0.008 + rng.uniform(0, spread)
+        wave += _at(click, when, total) * rng.uniform(0.35, 0.8) * 0.55
+    return _finish(wave, STEP_PEAKS[kind])
+
+
+def _ground_wood(kind, variant):
+    pitch, total = _kind_shape(kind)
+    pitch *= 1.0 - 0.04 * variant
+    decay = {"walk": 22, "run": 34, "land": 14}[kind]
+    t = _time(total)
+
+    def knock(seed, f):
+        body = (
+            np.sin(2 * np.pi * f * t) + 0.55 * np.sin(2 * np.pi * f * 1.63 * t)
+        ) * _env(t, decay)
+        tap = _filter(_noise(total, seed), "bandpass", (400, 2000)) * _env(t, 70)
+        return body + tap * 0.4
+
+    wave = knock(1200 + variant, 190 * pitch)
+    if kind == "walk":
+        wave += _at(knock(1210 + variant, 230 * pitch), 0.1, total)[: len(t)] * 0.45
+        tc = _time(0.1)
+        creak = _filter(_noise(0.1, 1220 + variant), "bandpass", (800, 1200)) * _swell(
+            tc
+        )
+        wave += _at(creak, 0.05, total)[: len(t)] * 0.12
+    elif kind == "land":
+        wave += _at(knock(1230, 170 * pitch), 0.035, total)[: len(t)] * 0.6
+    return _finish(wave, STEP_PEAKS[kind])
+
+
+def _ground_metal(kind, variant):
+    pitch, total = _kind_shape(kind)
+    pitch *= 1.0 - 0.03 * variant
+    total += 0.12  # metal rings on a little
+    t = _time(total)
+    ring = sum(
+        amp * np.sin(2 * np.pi * f * pitch * t) * _env(t, decay)
+        for f, amp, decay in (
+            (430, 1.0, 9),
+            (1090, 0.6, 13),
+            (1810, 0.4, 18),
+            (2650, 0.25, 24),
+        )
+    )
+    clank = _filter(_noise(total, 1300 + variant), "bandpass", (1500, 6000)) * _env(
+        t, 90
+    )
+    wave = _at(_thud(140 * pitch, 60 * pitch, 40), 0.0, total) * 0.7
+    wave += ring * {"walk": 0.3, "run": 0.4, "land": 0.4}[kind] + clank * 0.35
+    if kind == "land":
+        wave += _at(ring * 0.3, 0.035, total)
+    return _finish(_filter(wave, "lowpass", 5000), STEP_PEAKS[kind] * 0.9)
+
+
+def _ground_tile(kind, variant):
+    pitch, total = _kind_shape(kind)
+    pitch *= 1.0 - 0.04 * variant
+
+    def click(seed, ring_hz, amp=1.0):
+        t = _time(0.09)
+        snap = _filter(_noise(0.09, seed), "highpass", 2500) * _env(t, 220, 0.0005)
+        ring = 0.6 * np.sin(2 * np.pi * ring_hz * t) * _env(t, 60)
+        thud = _thud(170 * pitch, 90 * pitch, 40, 0.09) * 1.0
+        return (snap + ring + thud) * amp
+
+    wave = _at(click(1400 + variant, 1900 * pitch), 0.0, total)
+    if kind == "walk":
+        wave += _at(click(1410 + variant, 2050 * pitch, 0.55), 0.1, total)
+    elif kind == "land":
+        wave += _at(click(1420, 1700 * pitch, 0.7), 0.035, total)
+        wave += _at(_thud(110, 45, 22, 0.2), 0.0, total) * 0.6
+    return _finish(wave, STEP_PEAKS[kind])
+
+
+def _ground_grass(kind, variant):
+    pitch, total = _kind_shape(kind)
+    t = _time(total)
+    low, high = 1400 * pitch, min(9000, 7000 * pitch)
+    swish = _filter(_noise(total, 1500 + variant), "bandpass", (low, high))
+    swish *= _env(t, {"walk": 16, "run": 24, "land": 9}[kind], 0.02)
+    # Blades of grass brushing: a fast, uneven flutter in the swish.
+    rng = np.random.default_rng(1510 + variant)
+    flutter = _filter(rng.uniform(0.3, 1.0, len(t)), "lowpass", 60)
+    wave = swish * flutter
+    wave += _at(_thud(90 * pitch, 45 * pitch, 30), 0.0, total) * 0.35
+    if kind == "walk":
+        t2 = _time(0.12)
+        second = _filter(_noise(0.12, 1520 + variant), "bandpass", (2000, 7000))
+        wave += _at(second * _env(t2, 30, 0.015), 0.1, total) * 0.4
+    return _finish(wave, STEP_PEAKS[kind] * 0.85)
+
+
+def _ground_concrete(kind, variant):
+    pitch, total = _kind_shape(kind)
+    pitch *= 1.0 - 0.04 * variant
+    t = _time(0.07)
+    slap = _filter(_noise(0.07, 1600 + variant), "bandpass", (300, 5000))
+    slap *= _env(t, {"walk": 70, "run": 95, "land": 50}[kind], 0.0008)
+    wave = _at(slap, 0.0, total) * 0.8
+    wave += _at(_thud(140 * pitch, 60 * pitch, 45), 0.0, total) * 0.8
+    if kind == "walk":
+        t2 = _time(0.12)
+        scrape = _filter(_noise(0.12, 1610 + variant), "bandpass", (1000, 4000))
+        wave += _at(scrape * _env(t2, 25, 0.01), 0.03, total) * 0.25
+    elif kind == "land":
+        wave += _at(_thud(110, 45, 22, 0.2), 0.035, total) * 0.6
+    return _finish(wave, STEP_PEAKS[kind])
+
+
+_GROUND_RECIPES = {
+    "rocks": _ground_rocks,
+    "wood": _ground_wood,
+    "metal": _ground_metal,
+    "tile": _ground_tile,
+    "grass": _ground_grass,
+    "concrete": _ground_concrete,
+}
+
+
+def ground_sound(texture, kind, variant=0):
+    """
+    The step or landing for a ground texture. kind is "walk", "run",
+    or "land".
+    """
+
+    if texture == "default":
+        if kind == "walk":
+            return footstep_walk(variant)
+        if kind == "run":
+            return footstep_run(variant)
+        return jump_land()
+    return _GROUND_RECIPES[texture](kind, variant)
+
+
+# ==================================================================
 # Things in the world
 # ==================================================================
 
@@ -924,19 +1109,6 @@ def platform_land():
     tap = _filter(_noise(0.1, 920), "bandpass", (500, 2500)) * _env(t, 50)
     wave = _at(boom, 0.0, total) + _at(tap, 0.0, total) * 0.5
     return _finish(wave, 0.7)
-
-
-def platform_step():
-    """
-    Layered under your footsteps while you're up on a platform, so
-    your feet sound hollow and woody.
-    """
-
-    t = _time(0.15)
-    tone = (np.sin(2 * np.pi * 260 * t) + 0.5 * np.sin(2 * np.pi * 410 * t)) * _env(
-        t, 30
-    )
-    return _finish(tone, 0.35)
 
 
 def platform_edge():

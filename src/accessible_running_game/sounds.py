@@ -102,7 +102,6 @@ class SoundBank:
             "field": synth.field_ping,
             "jump_cue": synth.jump_cue,
             "platform_land": synth.platform_land,
-            "platform_step": synth.platform_step,
             "platform_edge": synth.platform_edge,
             "platform_drop": synth.platform_drop,
             "platform_fall": synth.platform_fall,
@@ -113,7 +112,6 @@ class SoundBank:
             "bridge_edge": synth.bridge_edge,
             "jump_takeoff": synth.jump_takeoff,
             "jump_air": synth.jump_air,
-            "jump_land": synth.jump_land,
             "obstacle_cleared": synth.obstacle_cleared,
             "obstacle_hit": synth.obstacle_hit,
             "life_lost": synth.life_lost,
@@ -145,9 +143,15 @@ class SoundBank:
         for name in OBJECT_KINDS:
             waves[name + "_behind"] = synth.muffle(waves[name])
 
-        for v in range(FOOTSTEP_VARIANTS):
-            waves[f"walk_{v}"] = synth.footstep_walk(v)
-            waves[f"run_{v}"] = synth.footstep_run(v)
+        # Every ground texture: four walking and four running steps,
+        # and a landing, named like "grass_walk_2" and "grass_land".
+        for texture in config.GROUND_TEXTURES:
+            for v in range(FOOTSTEP_VARIANTS):
+                for kind in ("walk", "run"):
+                    waves[f"{texture}_{kind}_{v}"] = synth.ground_sound(
+                        texture, kind, v
+                    )
+            waves[f"{texture}_land"] = synth.ground_sound(texture, "land")
 
         for level in range(1, config.MAX_SPEED + 1):
             waves[f"speed_up_{level}"] = synth.speed_change(level, up=True)
@@ -217,10 +221,11 @@ class SoundBank:
     # Named helpers
     # --------------------------------------------------------------
 
-    def play_footstep(self, speed_level):
+    def play_footstep(self, speed_level, texture="default"):
         """
         Left and right feet alternate, each nudged a little to its own
-        side, and cycle through slightly different variants.
+        side, and cycle through slightly different variants. texture
+        is the ground underfoot, one of config.GROUND_TEXTURES.
         """
 
         kind = "run" if speed_level >= config.RUN_SPEED else "walk"
@@ -229,7 +234,14 @@ class SoundBank:
         variant = self._step_count % FOOTSTEP_VARIANTS
         # Faster steps land harder.
         volume = 0.75 + 0.25 * speed_level / config.MAX_SPEED
-        return self.play(f"{kind}_{variant}", foot_pan, volume)
+        return self.play(f"{texture}_{kind}_{variant}", foot_pan, volume)
+
+    def play_landing(self, texture="default"):
+        """
+        Both feet hitting the ground after a jump, on this texture.
+        """
+
+        return self.play(f"{texture}_land")
 
     def play_speed_change(self, level, up):
         if level <= 0:

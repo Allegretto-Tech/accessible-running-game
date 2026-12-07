@@ -294,6 +294,14 @@ class Game:
         self.distance = 0.0
         self.step_timer = 0.0
 
+        # The ground texture underfoot. It changes every so often, with
+        # its own random numbers so the rest of the game plays out the
+        # same whichever ground you're on.
+        self.ground = "default"
+        self.ground_rng = random.Random(None if seed is None else f"ground{seed}")
+        self.ground_clock = 0.0
+        self.next_ground_change = self._ground_interval()
+
         # Jumping.
         self.airborne = False
         self.land_at = 0.0
@@ -434,6 +442,17 @@ class Game:
         return speed_cap(self.energy)
 
     @property
+    def surface(self):
+        """
+        What your feet are on right now: wood on any platform, stair
+        step, or bridge, otherwise the ground texture.
+        """
+
+        if self.on_platform is not None or self._bridge_here() is not None:
+            return config.RAISED_TEXTURE
+        return self.ground
+
+    @property
     def walls_on(self):
         return self.special_on["wall"]
 
@@ -481,7 +500,7 @@ class Game:
             self.sounds.play_speed_change(self.speed, up=True)
             if starting and not self.airborne:
                 # Your first step happens the moment you set off.
-                self.sounds.play_footstep(self.speed)
+                self.sounds.play_footstep(self.speed, self.surface)
                 self.step_timer = 0.0
         else:
             if self.speed <= 0:
@@ -848,6 +867,7 @@ class Game:
         if self.over:
             return
         self._tick_safety()
+        self._tick_ground(dt)
         self._tick_bridge()
         if self.over:
             return
@@ -1068,16 +1088,14 @@ class Game:
                 if platform is not None:
                     self._mount(platform)
                 else:
-                    self.sounds.play("jump_land")
+                    self.sounds.play_landing(self.surface)
         elif self.speed > 0:
             self.step_timer += dt
             interval = step_interval(self.speed)
             if self.step_timer >= interval:
                 self.step_timer -= interval
                 self.step_timer = min(self.step_timer, interval)
-                self.sounds.play_footstep(self.speed)
-                if self.on_platform is not None or self.on_bridge is not None:
-                    self.sounds.play("platform_step", volume=0.7)
+                self.sounds.play_footstep(self.speed, self.surface)
 
         if not self.rocketing:
             self._stay_on_platform()
@@ -1174,6 +1192,29 @@ class Game:
                 pan = side / dist if dist > 0.01 else 0.0
                 self.sounds.play("platform_edge", pan=pan)
                 self.next_edge_creak = self.time + 0.3
+
+    # --------------------------------------------------------------
+    # Ground textures
+    # --------------------------------------------------------------
+
+    def _ground_interval(self):
+        return self.ground_rng.uniform(*config.GROUND_CHANGE_SECONDS)
+
+    def _tick_ground(self, dt):
+        """
+        Every 20 to 60 seconds of moving, the ground quietly changes to
+        a different texture. Nothing is said: you hear it in your feet.
+        """
+
+        if self.speed <= 0 and not self.airborne:
+            return
+        self.ground_clock += dt
+        if self.ground_clock < self.next_ground_change:
+            return
+        choices = [t for t in config.GROUND_TEXTURES if t != self.ground]
+        self.ground = self.ground_rng.choice(choices)
+        self.ground_clock = 0.0
+        self.next_ground_change = self._ground_interval()
 
     # --------------------------------------------------------------
     # Bridges

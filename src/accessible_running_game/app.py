@@ -93,6 +93,8 @@ class App:
             flags.append("on a platform")
         elif g.on_bridge is not None:
             flags.append("on a bridge")
+        if g.ground != "default":
+            flags.append(f"{g.ground} ground")
         if g.multiplier_left:
             flags.append(f"x{g.multiplier} for {g.multiplier_left} more")
         if g.safe:
@@ -196,14 +198,51 @@ def _sound_items(app):
     def obj(kind, pan, behind=False):
         return lambda: s.play_object(kind, pan, 0.9, behind)
 
-    def steps(level):
+    def steps(level, texture="default"):
         def play():
             s._step_count = 0
             for _ in range(3):
-                s.play_footstep(level)
+                s.play_footstep(level, texture)
                 _wait(app, game.step_interval(level))
 
         return play
+
+    def ground(texture):
+        """
+        Three walking steps, four running steps, then a jump landing.
+        """
+
+        def play():
+            s._step_count = 0
+            for level, count in ((6, 3), (22, 4)):
+                for _ in range(count):
+                    s.play_footstep(level, texture)
+                    _wait(app, game.step_interval(level))
+                _wait(app, 0.3)
+            s.play_landing(texture)
+
+        return play
+
+    grounds = [
+        (
+            f"Ground: {texture}",
+            f"{description} Walking, then running, then a jump landing.",
+            ground(texture),
+        )
+        for texture, description in (
+            ("default", "The gravel path you start on."),
+            ("rocks", "Loose pebbles clicking under your feet."),
+            (
+                "wood",
+                "Hollow wooden knocks, like a boardwalk. Platforms, stairs, "
+                "and bridges are always wood.",
+            ),
+            ("metal", "A ringing clank, like a steel grate."),
+            ("tile", "Sharp, glassy clicks."),
+            ("grass", "Soft swishes."),
+            ("concrete", "A flat, dry slap."),
+        )
+    ]
 
     def ticks(levels, up):
         def play():
@@ -232,6 +271,7 @@ def _sound_items(app):
     return [
         ("Walking footsteps", "Your feet at speeds 1 to 12.", steps(6)),
         ("Running footsteps", "Your feet at speeds 13 to 30.", steps(22)),
+        *grounds,
         (
             "Speeding up",
             "W or Up Arrow. Each tick is one speed level, and the pitch rises "
@@ -265,7 +305,11 @@ def _sound_items(app):
             "Rushing wind for the whole 2 second jump. It fades just before you land.",
             lambda: s.play("jump_air"),
         ),
-        ("Landing", "Your feet hit the ground again.", lambda: s.play("jump_land")),
+        (
+            "Landing",
+            "Your feet hit the ground again. Each ground texture has its own landing.",
+            lambda: s.play_landing("default"),
+        ),
         (
             "Jumped an obstacle",
             "A bright glint as you sail over an obstacle.",
@@ -408,8 +452,8 @@ def _sound_items(app):
         ),
         (
             "Walking on a platform",
-            "Your footsteps sound hollow and woody while you're up top.",
-            fanfare("platform_step", "platform_step", "platform_step"),
+            "Your footsteps are wooden while you're up top.",
+            steps(6, "wood"),
         ),
         (
             "Platform edge on your right",
@@ -720,6 +764,10 @@ HOW_TO_PLAY = (
     "so turn the other way. Step off and you fall. "
     "For walls, platforms, and stairs, a quick double beep means you're in range, "
     "so jump. "
+    "The ground changes as you run. Every 20 to 60 seconds you'll cross onto a "
+    "new texture, like rocks, wood, metal, tile, grass, or concrete, and back to "
+    "the gravel path you started on. Nothing is said, but your footsteps change. "
+    "Platforms, stairs, and bridges are always wooden. "
     "Press C to turn on computer autopilot. The computer steers around obstacles "
     "and toward power-ups for you, while you keep control of your speed. It's "
     "great for hearing how the game plays before you try it yourself. Press C "
