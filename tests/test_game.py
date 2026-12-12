@@ -347,7 +347,7 @@ def test_long_random_game_runs():
         assert len(g.things) < 40
 
 
-def test_sound_bank_builds():
+def test_sound_bank_builds(tmp_path):
     import pygame
 
     from accessible_running_game import sounds
@@ -355,18 +355,26 @@ def test_sound_bank_builds():
     sounds.init_mixer()
     pygame.init()
     try:
-        bank = sounds.SoundBank()
-        if bank.enabled:
-            assert len(bank._sounds) > 80
-            bank.play_object("obstacle", -0.5, 0.5, False)
-            bank.play_footstep(20)
-            for texture in config.GROUND_TEXTURES:
-                for level in (5, 25):
-                    bank.play_footstep(level, texture)
-                assert f"{texture}_land" in bank._sounds
-                assert f"{texture}_walk_3" in bank._sounds
-                assert f"{texture}_run_3" in bank._sounds
+        bank = sounds.SoundBank(cache_folder=tmp_path)
+        assert bank.registry.has("obstacle")
+        assert bank.mixer.has_muffled("obstacle")
+        assert not bank.mixer.has_muffled("menu_move")
+        bank.play_object("obstacle", -0.5, 0.5, False)
+        bank.play_object("obstacle", -0.5, 0.5, True)
+        bank.play_footstep(20)
+        for texture in config.GROUND_TEXTURES:
+            for level in (5, 25):
+                bank.play_footstep(level, texture)
+            name = sounds.surface(texture)
+            for kind in ("walk", "run", "land"):
+                assert bank.registry.has(f"footstep.{kind}.{name}")
+        handle = bank.play("rocket_engine", loops=-1)
+        bank.set_pan(handle, 0.5, 0.5)
+        bank.update(0.2)
+        bank.fade_channel(handle, 100)
+        assert bank.play("no_such_sound") is None
     finally:
+        bank.mixer.shutdown()
         pygame.quit()
 
 
@@ -1295,12 +1303,11 @@ def test_running_footsteps_start_at_speed_twenty_one():
     bank = sounds.SoundBank.__new__(sounds.SoundBank)
     bank._step_count = 0
     bank._rng = random.Random(1)
-    bank._recent_steps = {}
     bank.play = lambda name, *args: name
     assert config.RUN_SPEED == 21
-    assert bank.play_footstep(20, "grass").startswith("grass_walk_")
-    assert bank.play_footstep(21, "grass").startswith("grass_run_")
-    assert bank.play_footstep(13).startswith("default_walk_")
+    assert bank.play_footstep(20, "grass") == "footstep.walk.grass"
+    assert bank.play_footstep(21, "grass") == "footstep.run.grass"
+    assert bank.play_footstep(13) == "footstep.walk.gravel"
 
 
 # ------------------------------------------------------------------

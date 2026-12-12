@@ -68,10 +68,13 @@ class App:
 
     def frame_dt(self):
         """
-        Seconds since the last frame (also caps the frame rate).
+        Seconds since the last frame (also caps the frame rate). It
+        also glides every playing sound's pan and volume along.
         """
 
-        return self.clock.tick(FPS) / 1000.0
+        dt = self.clock.tick(FPS) / 1000.0
+        self.sounds.update(dt)
+        return dt
 
     def show_text(self, *lines):
         self._lines = list(lines)
@@ -695,6 +698,7 @@ def _wait(app, seconds):
     while pygame.time.get_ticks() < end:
         pygame.event.pump()
         app.speech.pump()
+        app.sounds.update(0.01)
         pygame.time.wait(10)
 
 
