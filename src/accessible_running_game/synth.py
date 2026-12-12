@@ -179,6 +179,74 @@ def muffle(wave):
 # ==================================================================
 # Footsteps
 # ==================================================================
+#
+# Every texture gets several variants of each step. Older versions
+# nudged the pitch down by the same amount for each variant number
+# (1.0, 0.96, 0.92, 0.88), so playing them in order made a little
+# falling staircase you could hear repeat every four steps. Now each
+# variant gets its own seeded random generator instead: its pitch,
+# timing, and loudness are scattered in no particular order, and
+# sounds.py picks variants at random, so there is no pattern to hear.
+
+_KIND_IDS = {"walk": 0, "run": 1, "land": 2}
+
+
+def _step_rng(texture, kind, variant):
+    """
+    A random generator unique to one texture, kind, and variant.
+    Seeded, so the game still sounds the same every run, but no two
+    variants share any noise or any pattern.
+    """
+
+    texture_id = sum(ord(c) * (i + 1) for i, c in enumerate(texture))
+    return np.random.default_rng([7919, texture_id, _KIND_IDS[kind], variant])
+
+
+def _step_pitch(rng, spread=0.035):
+    """
+    A pitch factor scattered randomly around 1.0 (about +/- 3.5 %, a
+    little over half a semitone). Not a ramp: variant 5 can be higher
+    or lower than variant 4.
+    """
+
+    return float(np.exp(rng.uniform(-spread, spread)))
+
+
+def _seed(rng):
+    """A fresh noise seed drawn from a step's own generator."""
+
+    return int(rng.integers(1, 2**31))
+
+
+def _modes(t, freqs, amps, decays):
+    """
+    Modal synthesis: a struck object rings at a set of frequencies
+    (its modes), each fading at its own rate. Sum them up and you get
+    the object's voice. Inharmonic modes (not whole-number multiples)
+    are what make something sound like metal or glass instead of a
+    musical note.
+    """
+
+    out = np.zeros_like(t)
+    for f, a, d in zip(freqs, amps, decays, strict=True):
+        if f < SR * 0.45:
+            out += a * np.sin(2 * np.pi * f * t) * np.exp(-d * t)
+    return out
+
+
+def _hard_room(wave, seed, length=0.16, decay=30.0, mix=0.16):
+    """
+    A tiny burst of reflections, like a hallway or bathroom with hard
+    walls. Made by convolving with a short fading noise burst (a fake
+    impulse response). Tile is almost always heard in rooms like
+    this, and that slap-back is a big part of why tile sounds "tile".
+    """
+
+    t = _time(length)
+    ir = _filter(_noise(length, seed), "bandpass", (400, 7000)) * np.exp(-decay * t)
+    ir /= np.sqrt(np.sum(ir**2)) + 1e-12
+    tail = signal.fftconvolve(wave, ir)[: len(wave)]
+    return wave + tail * mix
 
 
 def footstep_walk(variant):
@@ -190,8 +258,10 @@ def footstep_walk(variant):
     """
 
     total = 0.24
-    pitch = 1.0 - 0.04 * (variant % 4)
-    seed = 100 + variant
+    rng = _step_rng("default", "walk", variant)
+    pitch = _step_pitch(rng)
+    seed = _seed(rng)
+    toe_at = 0.09 * rng.uniform(0.9, 1.12)
 
     t = _time(0.13)
     heel = _sweep(125 * pitch, 55 * pitch, t, curve=2.0) * _env(t, 36)
@@ -205,7 +275,7 @@ def footstep_walk(variant):
     wave = (
         _at(heel, 0.0, total) * 0.9
         + _at(scuff, 0.006, total) * 0.5
-        + _at(toe, 0.09, total) * 0.32
+        + _at(toe, toe_at, total) * 0.32 * rng.uniform(0.75, 1.2)
     )
     return _finish(wave, 0.55)
 
@@ -218,8 +288,9 @@ def footstep_run(variant):
     """
 
     total = 0.14
-    pitch = 1.0 - 0.04 * (variant % 4)
-    seed = 200 + variant
+    rng = _step_rng("default", "run", variant)
+    pitch = _step_pitch(rng)
+    seed = _seed(rng)
 
     t = _time(0.08)
     strike = _sweep(175 * pitch, 80 * pitch, t, curve=2.5) * _env(t, 55)
@@ -247,10 +318,10 @@ def footstep_run(variant):
 # (footstep_walk, footstep_run, and jump_land). The others are built
 # the same way, a body thud plus the texture's own character:
 #
-#     rocks     loose pebbles clicking against each other
+#     rocks     a soft sole thud in a crunch of stones grinding and settling
 #     wood      hollow, tonal knocks, like a boardwalk
-#     metal     a ringing clank, like a steel grate
-#     tile      sharp, glassy heel clicks
+#     metal     a short, dense clang plus the grate rattling in its frame
+#     tile      hard clicks, a quick glassy sparkle, and a bit of room echo
 #     grass     soft swishes, almost no thud
 #     concrete  a flat, dry slap with a gritty scrape
 #
@@ -275,27 +346,97 @@ def _kind_shape(kind):
     return {"walk": (1.0, 0.26), "run": (1.25, 0.18), "land": (0.8, 0.5)}[kind]
 
 
+def _grain_layer(rng, times, amps, total, band, grain_decay):
+    """
+    Granular synthesis: lots of tiny noise bursts ("grains"), one at
+    each of times, all coloured by one band of frequencies. Each grain
+    is its own slice of noise shaped by a split-second fade, so no two
+    are alike. That's how loose stones sound when a foot presses into
+    them: hundreds of little contacts, too short and too many to hear
+    as separate notes.
+    """
+
+    n = len(_time(total))
+    pulses = np.zeros(n)
+    idx = (np.asarray(times) * SR).astype(int)
+    keep = (idx >= 0) & (idx < n)
+    np.add.at(pulses, idx[keep], np.asarray(amps)[keep])
+    # Spread each pulse into a quick fade, then carve noise with it.
+    kt = _time(6.0 / grain_decay)
+    envelope = signal.fftconvolve(pulses, np.exp(-grain_decay * kt))[:n]
+    grains = _filter(_noise(total, _seed(rng)), "bandpass", band, order=2)
+    return grains * envelope
+
+
+def _crunch_times(rng, start, count, scale, total):
+    """
+    When the grains in one crunch land: bunched up right as the foot
+    presses down, then thinning out as the stones settle.
+    """
+
+    times = start + rng.gamma(1.4, scale / 1.4, count)
+    return times[times < total - 0.005]
+
+
 def _ground_rocks(kind, variant):
+    """
+    A foot on loose rocks: a soft, muffled sole thud with a crunch of
+    stones grinding and settling under it. The crunch is three layers
+    of grains (see _grain_layer): low, dull knocks of stone on stone,
+    a mid crunch, and a quiet high grit. It's all noise with no tones
+    in it at all, so nothing rings: ringing is what makes small, hard
+    things sound like plastic toy bricks instead of stone.
+    """
+
     pitch, total = _kind_shape(kind)
-    pitch *= 1.0 - 0.04 * variant
-    rng = np.random.default_rng(1100 + 10 * variant + len(kind))
-    wave = _at(_thud(120 * pitch, 50 * pitch, 34), 0.0, total) * 0.8
+    rng = _step_rng("rocks", kind, variant)
+    pitch *= _step_pitch(rng)
+    total += 0.06  # stones keep settling a moment after the foot
+
+    # (start, grains, spread in seconds, loudness) for each crunch.
+    if kind == "walk":
+        toe_at = rng.uniform(0.09, 0.12)
+        crunches = [(0.0, 70, 0.05, 1.0), (toe_at, 45, 0.045, 0.6)]
+    elif kind == "run":
+        crunches = [(0.0, 80, 0.04, 1.0)]
+    else:
+        crunches = [(0.0, 110, 0.07, 1.0), (0.035, 90, 0.11, 0.8)]
+
+    times, amps = [], []
+    for start, count, scale, loud in crunches:
+        when = _crunch_times(rng, start, count, scale, total)
+        times.append(when)
+        # A few loud grains among many quiet ones, like real gravel.
+        amps.append(loud * rng.uniform(0.15, 1.0, len(when)) ** 2.5)
+    times, amps = np.concatenate(times), np.concatenate(amps)
+
+    # Only the biggest contacts are heard as stone knocks.
+    big = amps > np.quantile(amps, 0.7)
+    knocks = _grain_layer(
+        rng, times[big], amps[big], total, (300 * pitch, 1100 * pitch), 420
+    )
+    crunch = _grain_layer(rng, times, amps, total, (900 * pitch, 3000 * pitch), 650)
+    grit = _grain_layer(
+        rng, times, amps, total, (2800 * pitch, min(8000, 6500 * pitch)), 1100
+    )
+
+    # The sole itself: a dull, low press into the stones, no boom.
+    t = _time(0.12)
+    press = _filter(_noise(0.12, _seed(rng)), "lowpass", 380 * pitch)
+    press *= _env(t, 38, 0.004)
+    sole = _thud(95 * pitch, 45 * pitch, 32, 0.12) * 0.6 + press * 1.4
+
+    wave = _at(sole, 0.0, total) * 0.75
     if kind == "land":
-        wave += _at(_thud(110 * pitch, 45 * pitch, 26), 0.035, total) * 0.6
-    count, spread = {"walk": (4, 0.12), "run": (6, 0.08), "land": (9, 0.2)}[kind]
-    for i in range(count):
-        t = _time(0.03)
-        click = _filter(_noise(0.03, 1150 + 7 * i + variant), "bandpass", (1800, 6000))
-        click = click * _env(t, 260, 0.0005)
-        click += 0.5 * np.sin(2 * np.pi * rng.uniform(2200, 3800) * t) * _env(t, 140)
-        when = 0.008 + rng.uniform(0, spread)
-        wave += _at(click, when, total) * rng.uniform(0.35, 0.8) * 0.55
-    return _finish(wave, STEP_PEAKS[kind])
+        wave += _at(sole, 0.03, total) * 0.55
+    wave += knocks * 1.3 + crunch * 1.0 + grit * 0.28
+    return _finish(_filter(wave, "lowpass", 7500), STEP_PEAKS[kind])
 
 
 def _ground_wood(kind, variant):
     pitch, total = _kind_shape(kind)
-    pitch *= 1.0 - 0.04 * variant
+    rng = _step_rng("wood", kind, variant)
+    pitch *= _step_pitch(rng)
     decay = {"walk": 22, "run": 34, "land": 14}[kind]
     t = _time(total)
 
@@ -306,11 +447,13 @@ def _ground_wood(kind, variant):
         tap = _filter(_noise(total, seed), "bandpass", (400, 2000)) * _env(t, 70)
         return body + tap * 0.4
 
-    wave = knock(1200 + variant, 190 * pitch)
+    wave = knock(_seed(rng), 190 * pitch)
     if kind == "walk":
-        wave += _at(knock(1210 + variant, 230 * pitch), 0.1, total)[: len(t)] * 0.45
+        toe_at = 0.1 * rng.uniform(0.88, 1.12)
+        toe = knock(_seed(rng), 230 * pitch)
+        wave += _at(toe, toe_at, total)[: len(t)] * 0.45 * rng.uniform(0.75, 1.2)
         tc = _time(0.1)
-        creak = _filter(_noise(0.1, 1220 + variant), "bandpass", (800, 1200)) * _swell(
+        creak = _filter(_noise(0.1, _seed(rng)), "bandpass", (800, 1200)) * _swell(
             tc
         )
         wave += _at(creak, 0.05, total)[: len(t)] * 0.12
@@ -319,79 +462,157 @@ def _ground_wood(kind, variant):
     return _finish(wave, STEP_PEAKS[kind])
 
 
+#: The steel walkway's own voice: the frequencies it rings at, picked
+#: once so every step is clearly the same piece of metal. Spread
+#: unevenly (inharmonic), which is what reads as "metal" to the ear.
+_PLATE_MODES = np.sort(
+    np.exp(np.random.default_rng(4242).uniform(np.log(260), np.log(6500), 18))
+)
+
+
+def _metal_strike(rng, pitch, amp, length):
+    """
+    One foot hitting the steel. Each strike hits the plate in a
+    slightly different spot, so the same modes ring but in a different
+    balance, which keeps it the same object without sounding copied.
+    Modes are short (a quarter second at most), so it clangs instead
+    of chiming like a bell.
+    """
+
+    t = _time(length)
+    freqs = _PLATE_MODES * pitch * rng.uniform(0.985, 1.015, len(_PLATE_MODES))
+    amps = (freqs / 400.0) ** -0.45 * rng.uniform(0.2, 1.0, len(freqs))
+    decays = (16 + freqs / 90.0) * rng.uniform(0.8, 1.3, len(freqs))
+    ring = _modes(t, freqs, amps, decays)
+    ring *= np.clip(t / 0.0008, 0, 1)
+    # The hard edge of the impact: a split-second bright noise burst.
+    hit = _filter(_noise(length, _seed(rng)), "bandpass", (1200, 9000)) * _env(
+        t, 320, 0.0003
+    )
+    # Hollow space under the walkway: a short low boom.
+    boom_hz = 110 * pitch * rng.uniform(0.92, 1.08)
+    boom = np.sin(2 * np.pi * boom_hz * t) * _env(t, 26, 0.002)
+    thud = _thud(150 * pitch, 65 * pitch, 42, length)
+    return (ring * 0.32 + hit * 0.55 + boom * 0.3 + thud * 0.55) * amp
+
+
+def _metal_rattle(rng, pitch, count, start, spread, length):
+    """
+    The grate shifting in its frame after the hit: a few tiny, quick
+    metal ticks at random moments. Real grates and loose plates do
+    this, and it's the clue that says "walkway" instead of "bell".
+    """
+
+    out = np.zeros(len(_time(length)))
+    high_modes = _PLATE_MODES[_PLATE_MODES > 1800]
+    for _ in range(count):
+        tl = 0.035
+        t = _time(tl)
+        picks = rng.choice(high_modes, 3, replace=False) * pitch
+        tick = _modes(t, picks, rng.uniform(0.4, 1.0, 3), rng.uniform(180, 320, 3))
+        tick += 0.6 * _filter(_noise(tl, _seed(rng)), "highpass", 3000) * _env(t, 400)
+        when = start + rng.uniform(0, spread)
+        out += _at(tick, when, length) * rng.uniform(0.08, 0.22)
+    return out
+
+
 def _ground_metal(kind, variant):
-    pitch, total = _kind_shape(kind)
-    pitch *= 1.0 - 0.03 * variant
-    total += 0.12  # metal rings on a little
-    t = _time(total)
-    ring = sum(
-        amp * np.sin(2 * np.pi * f * pitch * t) * _env(t, decay)
-        for f, amp, decay in (
-            (430, 1.0, 9),
-            (1090, 0.6, 13),
-            (1810, 0.4, 18),
-            (2650, 0.25, 24),
-        )
+    rng = _step_rng("metal", kind, variant)
+    pitch = _kind_shape(kind)[0] ** 0.5 * _step_pitch(rng, 0.025)
+    total = {"walk": 0.45, "run": 0.34, "land": 0.65}[kind]
+
+    wave = _metal_strike(rng, pitch, 1.0, total)
+    if kind == "walk":
+        # Heel, then the toe coming down: a softer second strike.
+        toe_at = rng.uniform(0.085, 0.115)
+        wave += _at(_metal_strike(rng, pitch * 1.03, 0.4, total), toe_at, total)
+        wave += _metal_rattle(rng, pitch, int(rng.integers(2, 5)), 0.02, 0.15, total)
+    elif kind == "run":
+        wave += _metal_rattle(rng, pitch, int(rng.integers(3, 6)), 0.012, 0.09, total)
+    else:
+        wave += _at(_metal_strike(rng, pitch * 0.97, 0.75, total), 0.035, total)
+        wave += _metal_rattle(rng, pitch, int(rng.integers(6, 9)), 0.02, 0.22, total)
+    return _finish(_filter(wave, "lowpass", 9000), STEP_PEAKS[kind] * 0.9)
+
+
+def _tile_click(rng, pitch, amp, length):
+    """
+    A hard sole on glazed ceramic over a concrete slab. Three parts:
+    a split-second snap (the hard contact), a few very high, very
+    short modes from the tile itself (the glassy sparkle, gone in
+    about 20 milliseconds, too short to hear as a note), and a tight
+    knock from the solid floor underneath with no boom.
+    """
+
+    t = _time(length)
+    snap = _filter(_noise(length, _seed(rng)), "highpass", 1800) * _env(
+        t, 480, 0.0002
     )
-    clank = _filter(_noise(total, 1300 + variant), "bandpass", (1500, 6000)) * _env(
-        t, 90
+    n = 7
+    freqs = rng.uniform(2600, 7800, n) * pitch
+    sparkle = _modes(t, freqs, rng.uniform(0.15, 0.45, n), rng.uniform(110, 230, n))
+    sparkle *= np.clip(t / 0.0004, 0, 1)
+    knock = _thud(300 * pitch, 150 * pitch, 75, length)
+    body = _filter(_noise(length, _seed(rng)), "bandpass", (500, 2200)) * _env(
+        t, 140, 0.0005
     )
-    wave = _at(_thud(140 * pitch, 60 * pitch, 40), 0.0, total) * 0.7
-    wave += ring * {"walk": 0.3, "run": 0.4, "land": 0.4}[kind] + clank * 0.35
-    if kind == "land":
-        wave += _at(ring * 0.3, 0.035, total)
-    return _finish(_filter(wave, "lowpass", 5000), STEP_PEAKS[kind] * 0.9)
+    return (snap * 0.9 + sparkle * 0.5 + knock * 0.55 + body * 0.35) * amp
 
 
 def _ground_tile(kind, variant):
-    pitch, total = _kind_shape(kind)
-    pitch *= 1.0 - 0.04 * variant
+    rng = _step_rng("tile", kind, variant)
+    pitch = _kind_shape(kind)[0] ** 0.5 * _step_pitch(rng, 0.03)
+    total = {"walk": 0.36, "run": 0.28, "land": 0.5}[kind]
 
-    def click(seed, ring_hz, amp=1.0):
-        t = _time(0.09)
-        snap = _filter(_noise(0.09, seed), "highpass", 2500) * _env(t, 220, 0.0005)
-        ring = 0.6 * np.sin(2 * np.pi * ring_hz * t) * _env(t, 60)
-        thud = _thud(170 * pitch, 90 * pitch, 40, 0.09) * 1.0
-        return (snap + ring + thud) * amp
-
-    wave = _at(click(1400 + variant, 1900 * pitch), 0.0, total)
+    wave = _tile_click(rng, pitch, 1.0, total)
     if kind == "walk":
-        wave += _at(click(1410 + variant, 2050 * pitch, 0.55), 0.1, total)
-    elif kind == "land":
-        wave += _at(click(1420, 1700 * pitch, 0.7), 0.035, total)
-        wave += _at(_thud(110, 45, 22, 0.2), 0.0, total) * 0.6
+        # Heel click, then a lighter toe click and a faint scuff.
+        toe_at = rng.uniform(0.085, 0.12)
+        wave += _at(_tile_click(rng, pitch * 1.05, 0.45, total), toe_at, total)
+        t = _time(0.06)
+        scuff = _filter(_noise(0.06, _seed(rng)), "bandpass", (2500, 7000))
+        wave += _at(scuff * _swell(t), toe_at - 0.03, total) * 0.06
+    elif kind == "run":
+        # Forefoot strike, then the rest of the foot slapping flat.
+        wave += _at(_tile_click(rng, pitch * 0.95, 0.3, total), 0.022, total)
+    else:
+        wave += _at(_tile_click(rng, pitch * 0.97, 0.7, total), 0.035, total)
+        wave += _at(_thud(150, 70, 35, 0.2), 0.0, total) * 0.5
+    wave = _hard_room(wave, _seed(rng))
     return _finish(wave, STEP_PEAKS[kind])
 
 
 def _ground_grass(kind, variant):
     pitch, total = _kind_shape(kind)
+    rng = _step_rng("grass", kind, variant)
+    pitch *= _step_pitch(rng, 0.05)
     t = _time(total)
     low, high = 1400 * pitch, min(9000, 7000 * pitch)
-    swish = _filter(_noise(total, 1500 + variant), "bandpass", (low, high))
+    swish = _filter(_noise(total, _seed(rng)), "bandpass", (low, high))
     swish *= _env(t, {"walk": 16, "run": 24, "land": 9}[kind], 0.02)
     # Blades of grass brushing: a fast, uneven flutter in the swish.
-    rng = np.random.default_rng(1510 + variant)
     flutter = _filter(rng.uniform(0.3, 1.0, len(t)), "lowpass", 60)
     wave = swish * flutter
     wave += _at(_thud(90 * pitch, 45 * pitch, 30), 0.0, total) * 0.35
     if kind == "walk":
         t2 = _time(0.12)
-        second = _filter(_noise(0.12, 1520 + variant), "bandpass", (2000, 7000))
+        second = _filter(_noise(0.12, _seed(rng)), "bandpass", (2000, 7000))
         wave += _at(second * _env(t2, 30, 0.015), 0.1, total) * 0.4
     return _finish(wave, STEP_PEAKS[kind] * 0.85)
 
 
 def _ground_concrete(kind, variant):
     pitch, total = _kind_shape(kind)
-    pitch *= 1.0 - 0.04 * variant
+    rng = _step_rng("concrete", kind, variant)
+    pitch *= _step_pitch(rng)
     t = _time(0.07)
-    slap = _filter(_noise(0.07, 1600 + variant), "bandpass", (300, 5000))
+    slap = _filter(_noise(0.07, _seed(rng)), "bandpass", (300, 5000))
     slap *= _env(t, {"walk": 70, "run": 95, "land": 50}[kind], 0.0008)
     wave = _at(slap, 0.0, total) * 0.8
     wave += _at(_thud(140 * pitch, 60 * pitch, 45), 0.0, total) * 0.8
     if kind == "walk":
         t2 = _time(0.12)
-        scrape = _filter(_noise(0.12, 1610 + variant), "bandpass", (1000, 4000))
+        scrape = _filter(_noise(0.12, _seed(rng)), "bandpass", (1000, 4000))
         wave += _at(scrape * _env(t2, 25, 0.01), 0.03, total) * 0.25
     elif kind == "land":
         wave += _at(_thud(110, 45, 22, 0.2), 0.035, total) * 0.6

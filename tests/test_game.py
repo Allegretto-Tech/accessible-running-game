@@ -1,5 +1,6 @@
 import math
 import os
+import random
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -606,7 +607,9 @@ def test_difficulty_grows_with_time_and_is_gentler_when_slow():
     g.speed = 30
     assert g._difficulty() == 0
     g.run_time = config.FULL_DIFFICULTY_SECONDS / 2
-    assert g._difficulty() == pytest.approx(0.5)
+    levels_done = config.FULL_DIFFICULTY_SECONDS / 2 // config.LEVEL_SECONDS
+    step = config.LEVEL_SECONDS / config.FULL_DIFFICULTY_SECONDS
+    assert g._difficulty() == pytest.approx(levels_done * step)
     g.run_time = config.FULL_DIFFICULTY_SECONDS * 3
     assert g._difficulty() == pytest.approx(1.0)
     g.speed = 1
@@ -641,22 +644,59 @@ def test_more_obstacles_in_earshot_later():
     assert worst >= 3
 
 
-def test_walls_and_platforms_unlock_on_time():
+def test_difficulty_steps_up_once_per_level():
+    g = make_game()
+    g.speed = 30
+    ramps = []
+    for level in range(20):
+        g.run_time = level * config.LEVEL_SECONDS
+        start = g._difficulty()
+        g.run_time += config.LEVEL_SECONDS - 0.01
+        assert g._difficulty() == start  # flat within a level
+        ramps.append(start)
+    steps = [b - a for a, b in zip(ramps, ramps[1:], strict=False)]
+    full = round(config.FULL_DIFFICULTY_SECONDS / config.LEVEL_SECONDS)
+    # Every level up to full difficulty is a small, equal step harder...
+    assert all(s == pytest.approx(1 / full) for s in steps[:full])
+    # ...and after that it stays put.
+    assert all(s == 0 for s in steps[full:])
+
+
+def test_each_new_obstacle_unlocks_five_to_seven_minutes_after_the_last():
+    low, high = config.SPECIAL_UNLOCK_SECONDS
+    assert (low, high) == (300.0, 420.0)
+    firsts = set()
+    for seed in range(40):
+        g = make_game(seed)
+        previous = 0.0
+        for kind in config.SPECIAL_ORDER:
+            gap = g.unlock_at[kind] - previous
+            assert low <= gap <= high, (seed, kind, gap)
+            previous = g.unlock_at[kind]
+        for kind in game.HURDLE_HOSTS:
+            assert g.hurdles_at[kind] == g.unlock_at[kind] + 600.0
+        firsts.add(round(g.unlock_at["wall"]))
+    assert len(firsts) > 30  # random, not fixed
+
+
+def test_walls_and_platforms_unlock_on_the_level_timer():
     g = spawning_game()
     g.lives = 999
     g.speed = 20
-    for _ in range(60 * 60):
+    g.toggle_autopilot()
+    g.run_time = g.unlock_at["wall"] - 30
+    for _ in range(60 * 20):
         g.update(DT)
     assert not g.walls_on and g.walls_met == 0
 
-    g.run_time = config.WALLS_START_SECONDS
-    for _ in range(60 * 120):
+    for _ in range(60 * 60):
         g.update(DT)
     assert g.walls_on and g.walls_met > 0
     assert g.platforms_met == 0
+    assert any(t.startswith("Walls!") for t in g.speech.history)
 
-    g.run_time = config.PLATFORMS_START_SECONDS
-    for _ in range(60 * 180):
+    g.run_time = g.unlock_at["platform"]
+    for _ in range(60 * 60):
         g.update(DT)
     assert g.platforms_on and g.platforms_met > 0
 
@@ -858,16 +898,15 @@ def test_only_the_next_step_up_knocks():
     assert not any(k.startswith("stair_") and k != "stair_0" for k in knocks)
 
 
-def test_stairs_unlock_at_level_sixteen_and_are_introduced_once():
+def test_stairs_unlock_on_time_and_are_introduced_once():
     g = spawning_game()
     g.lives = 999
     g.speed = 20
     g.toggle_autopilot()
-    g.run_time = config.STAIRS_START_SECONDS
+    g.run_time = g.unlock_at["stairs"]
     for _ in range(60 * 240):
         g.update(DT)
     assert g.stairs_on and g.stairs_met > 0
-    assert g.level >= 16
     intros = [t for t in g.speech.history if t.startswith("New: staircases")]
     assert len(intros) == 1
 
@@ -1255,8 +1294,144 @@ def test_running_footsteps_start_at_speed_twenty_one():
 
     bank = sounds.SoundBank.__new__(sounds.SoundBank)
     bank._step_count = 0
+    bank._rng = random.Random(1)
+    bank._recent_steps = {}
     bank.play = lambda name, *args: name
     assert config.RUN_SPEED == 21
     assert bank.play_footstep(20, "grass").startswith("grass_walk_")
     assert bank.play_footstep(21, "grass").startswith("grass_run_")
     assert bank.play_footstep(13).startswith("default_walk_")
+
+
+# ------------------------------------------------------------------
+# Mixing it up: ground obstacles between the big ones
+# ------------------------------------------------------------------
+
+
+def test_ground_obstacles_always_come_between_big_obstacles():
+    for speed in (5, 30):
+        g = spawning_game(seed=speed)
+        g.lives = 999
+        g.speed = speed
+        g.toggle_autopilot()
+        g.run_time = g.hurdles_at["bridge"] + 3600  # everything on, full difficulty
+        g.level = 99
+        log = []
+        for _ in range(60 * 60 * 6):
+            g.update(DT)
+            for t in g.things:
+                if t.extra.get("logged"):
+                    continue
+                t.extra["logged"] = True
+                if t.kind == "obstacle":
+                    log.append("o")
+                elif t.kind in ("wall", "platform", "bridge") or (
+                    t.kind == "stair" and t.extra["step"] == 0
+                ):
+                    log.append("S")
+        specials = log.count("S")
+        assert specials >= 4, speed
+        assert "fell off" not in " ".join(g.speech.history), speed
+        runs = "".join(log).split("S")[1:-1]
+        assert all(len(run) >= config.SPECIAL_MIN_OBSTACLES for run in runs), (
+            speed,
+            runs,
+        )
+        # Most of what you meet is still on the ground.
+        assert log.count("o") > 3 * specials, speed
+
+
+# ------------------------------------------------------------------
+# Hurdles on platforms and bridges
+# ------------------------------------------------------------------
+
+
+def test_no_hurdles_before_their_time():
+    g = make_game()
+    for kind in game.HURDLE_HOSTS:
+        g.run_time = g.hurdles_at[kind] - 1
+        assert not any(g._roll_hurdle(kind, 1.0) for _ in range(200))
+        g.run_time = g.hurdles_at[kind]
+        assert any(g._roll_hurdle(kind, 1.0) for _ in range(200))
+
+
+def test_jumping_a_hurdle_on_a_platform_lands_back_on_it():
+    for speed in (1, 10, 30):
+        g = make_game()
+        g.speed = speed
+        g._place_platform(game.velocity(speed), 150, hurdle=True)
+        assert any(t.kind == "hurdle" for t in g.things)
+        assert run_until(g, "jump_cue", 120.0)
+        g.jump()
+        run(g, 2.5)
+        assert g.on_platform is not None, speed
+        g.sounds.played.clear()
+        assert run_until(g, "jump_cue", 60.0), speed  # the hurdle's beep
+        assert g.on_platform is not None, speed
+        g.jump()
+        run(g, 2.5)
+        assert g.on_platform is not None, speed  # landed back on top
+        assert g.hurdles_jumped == 1
+        assert run_until(g, "platform_drop", 60.0), speed
+        assert not g.over and "obstacle_hit" not in g.sounds.played, speed
+
+
+def test_running_into_a_hurdle_costs_a_life_but_not_the_platform():
+    g = make_game()
+    g.lives = 2
+    g.speed = 10
+    g._place_platform(game.velocity(10), 150, hurdle=True)
+    assert run_until(g, "jump_cue", 60.0)
+    g.jump()
+    run(g, 2.5)
+    assert g.on_platform is not None
+    run(g, 6.0)
+    assert g.lives == 1
+    assert "hurdle" in g.speech.history[-1]
+    assert not any(t.kind == "hurdle" for t in g.things)
+    assert any(t.kind == "platform" for t in g.things)
+
+
+def test_hurdle_cannot_be_stepped_around_on_a_platform():
+    g = make_game()
+    g.speed = 10
+    platform = g._structure("platform", 0, config.PLATFORM_HALF_WIDTH, length=999)
+    hurdle = g._place_hurdle(platform, 30)
+    assert hurdle.extra["half"] > platform.extra["half"]
+
+
+def test_jumping_a_hurdle_on_a_bridge():
+    for speed in (1, 10, 30):
+        g = make_game()
+        g.speed = speed
+        g._place_bridge(game.velocity(speed), 30, hurdle=True)
+        assert run_until(g, "jump_cue", 60.0), speed
+        assert g.on_bridge is not None, speed  # the beep comes on the bridge
+        g.jump()
+        run(g, 30.0)
+        assert not g.over, speed
+        assert g.hurdles_jumped == 1 and g.bridges_crossed == 1, speed
+
+
+def test_hurdle_intro_is_spoken_once_per_kind():
+    g = make_game()
+    g.speed = 10
+    for _ in range(2):
+        g._place_platform(game.velocity(10), 150, hurdle=True)
+        g._place_bridge(game.velocity(10), 600, hurdle=True)
+    intros = [t for t in g.speech.history if t.startswith("New: hurdles")]
+    assert len(intros) == 2
+
+
+def test_autopilot_jumps_hurdles():
+    for speed in (5, 15, 30):
+        g = make_game(seed=speed)
+        g.speed = speed
+        g.toggle_autopilot()
+        g._place_platform(game.velocity(speed), 120, hurdle=True)
+        run(g, 60.0)
+        assert g.hurdles_jumped == 1 and g.platforms_climbed == 1, speed
+        g._place_bridge(game.velocity(speed), 120, hurdle=True)
+        run(g, 60.0)
+        assert g.hurdles_jumped == 2 and g.bridges_crossed == 1, speed
+        assert not g.over, speed

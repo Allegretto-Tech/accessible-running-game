@@ -13,13 +13,20 @@ pan is -1 for hard left, 0 for centre, and +1 for hard right.
 """
 
 import math
+import random
+from collections import deque
 
 import numpy as np
 import pygame
 
 from . import config, synth
 
-FOOTSTEP_VARIANTS = 4
+# How many versions of each step to make, and how many of the most
+# recently played ones are kept out of the next random pick. With 10
+# variants and the last 4 held back, a step is chosen from 6 options
+# each time: never a repeat, and never a loop you can learn.
+FOOTSTEP_VARIANTS = 10
+FOOTSTEP_AVOID_RECENT = 4
 # Everything in the world that pings, and so needs a muffled copy for
 # when it's behind (or below) you.
 # Stair steps each knock and land on their own note.
@@ -164,7 +171,7 @@ class SoundBank:
         for name in OBJECT_KINDS:
             waves[name + "_behind"] = synth.muffle(waves[name])
 
-        # Every ground texture: four walking and four running steps,
+        # Every ground texture: several walking and running steps,
         # and a landing, named like "grass_walk_2" and "grass_land".
         for texture in config.GROUND_TEXTURES:
             for v in range(FOOTSTEP_VARIANTS):
@@ -180,6 +187,8 @@ class SoundBank:
 
         self._sounds = {name: _to_sound(wave) for name, wave in waves.items()}
         self._step_count = 0
+        self._rng = random.Random()
+        self._recent_steps = {}
 
     # --------------------------------------------------------------
     # General
@@ -242,19 +251,38 @@ class SoundBank:
     # Named helpers
     # --------------------------------------------------------------
 
+    def _pick_variant(self, key):
+        """
+        A random variant for this texture and stride, skipping the ones
+        heard most recently, so the same step never plays twice in a row
+        and there is no fixed order for the ear to latch onto.
+        """
+
+        recent = self._recent_steps.setdefault(
+            key, deque(maxlen=FOOTSTEP_AVOID_RECENT)
+        )
+        choices = [v for v in range(FOOTSTEP_VARIANTS) if v not in recent]
+        variant = self._rng.choice(choices)
+        recent.append(variant)
+        return variant
+
     def play_footstep(self, speed_level, texture="default"):
         """
         Left and right feet alternate, each nudged a little to its own
-        side, and cycle through slightly different variants. texture
-        is the ground underfoot, one of config.GROUND_TEXTURES.
+        side. Each step is a random variant (see _pick_variant) with a
+        touch of random loudness and placement, the way no two real
+        footfalls land exactly alike. texture is the ground underfoot,
+        one of config.GROUND_TEXTURES.
         """
 
         kind = "run" if speed_level >= config.RUN_SPEED else "walk"
         self._step_count += 1
         foot_pan = -0.15 if self._step_count % 2 else 0.15
-        variant = self._step_count % FOOTSTEP_VARIANTS
-        # Faster steps land harder.
+        foot_pan += self._rng.uniform(-0.04, 0.04)
+        variant = self._pick_variant((texture, kind))
+        # Faster steps land harder, and each one a little differently.
         volume = 0.75 + 0.25 * speed_level / config.MAX_SPEED
+        volume *= self._rng.uniform(0.86, 1.0)
         return self.play(f"{texture}_{kind}_{variant}", foot_pan, volume)
 
     def play_landing(self, texture="default"):

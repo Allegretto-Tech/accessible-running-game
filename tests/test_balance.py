@@ -16,12 +16,11 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
+from test_game import FakeSounds
 
 from accessible_running_game import config
 from accessible_running_game.game import Game
 from accessible_running_game.speech import Speech
-
-from test_game import FakeSounds
 
 DT = 1 / 60
 
@@ -157,6 +156,10 @@ def test_autopilot_reaches_walls_and_platforms(long_games):
         assert g.walls_met > 0 and g.platforms_met > 0, _label(stats)
         assert g.walls_jumped > 0, _label(stats)
         assert g.platforms_climbed > 0, _label(stats)
+        # Platform hurdles start 10 minutes after platforms, which is
+        # well inside a long game.
+        assert g.hurdles_met["platform"] > 0, _label(stats)
+        assert g.hurdles_jumped > 0, _label(stats)
 
 
 def test_autopilot_handles_stairs_and_bridges(long_games):

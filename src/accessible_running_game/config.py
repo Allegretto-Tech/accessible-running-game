@@ -247,8 +247,10 @@ ROCKET_MAX_FLIGHT_SECONDS = 120.0
 
 # A new level is announced every this many seconds of play.
 LEVEL_SECONDS = 120.0
-# Obstacles keep getting denser until this many seconds in, then
-# level off. Levels keep counting for bragging rights.
+# Obstacles get a little closer together with every level until this
+# many seconds in (level 16), then level off. Difficulty steps up once
+# per level instead of creeping every second, so each "Level up!"
+# really means a touch harder. Levels keep counting for bragging rights.
 FULL_DIFFICULTY_SECONDS = 1800.0
 # Difficulty is also scaled by your speed, so slow walking never turns
 # into a wall of noise. At speed 1 the game only ever gets this
@@ -268,19 +270,26 @@ SPECIAL_MIN_CLEARANCE = 30.0
 # it with room to spare.
 JUMP_CUE_FRACTION = 0.7
 
-# Walls: after this many seconds, some obstacles become walls that are
-# too wide to walk around, so you have to jump them.
-WALLS_START_SECONDS = 600.0
-WALL_HALF_LENGTH = 120.0
-# Seconds of running between walls: (when walls start, at full difficulty).
-WALL_GAP_SECONDS = ((40.0, 60.0), (22.0, 36.0))
+# New kinds of obstacle arrive one at a time, in this order. Each one
+# unlocks a random number of seconds of level timer (between the two
+# values) after the one before it: walls 5 to 7 minutes in, platforms
+# 5 to 7 minutes after walls, then staircases, then bridges.
+SPECIAL_ORDER = ("wall", "platform", "stairs", "bridge")
+SPECIAL_UNLOCK_SECONDS = (300.0, 420.0)
 
-# Platforms: after this many seconds, you'll meet raised platforms
-# sitting over a big field of obstacles. Jump up onto the platform,
-# stay in the middle, and drop off the far end.
-PLATFORMS_START_SECONDS = 1200.0
-# Seconds of running between platforms: (at the start, at full difficulty).
-PLATFORM_GAP_SECONDS = ((55.0, 80.0), (38.0, 58.0))
+# Walls, platforms, staircases, and bridges all share one timer, so
+# more kinds never means more of them. Seconds of running between one
+# and the next, whatever kind: (at the start, at full difficulty).
+SPECIAL_GAP_SECONDS = ((45.0, 65.0), (30.0, 46.0))
+# And between any two of them you always meet at least this many
+# ordinary obstacles to steer around on the ground.
+SPECIAL_MIN_OBSTACLES = 6
+
+# Walls: too wide to walk around, so you have to jump them.
+WALL_HALF_LENGTH = 120.0
+
+# Platforms: raised platforms sitting over a big field of obstacles.
+# Jump up onto the platform, stay in the middle, and drop off the far end.
 # The platform is this many squares either side of its middle line,
 # and the obstacle field underneath is much wider.
 PLATFORM_HALF_WIDTH = 5.0
@@ -291,14 +300,11 @@ PLATFORM_WALK_SECONDS = 6.0
 # A creak warns you when you're this close to a platform's edge.
 PLATFORM_EDGE_WARNING = 2.0
 
-# Past full difficulty, levels get harder by adding new kinds of
-# obstacle instead of more speed. Each one arrives on its own level and
-# is introduced out loud the first time you meet it.
+# Staircases and bridges are introduced out loud the first time you
+# meet one.
 
-# Staircases (level 16 on): platforms stacked on platforms. Jump onto
-# each step on the double beep; the steps rise in pitch as you climb.
-STAIRS_START_SECONDS = 1800.0
-STAIR_GAP_SECONDS = ((60.0, 85.0), (45.0, 65.0))
+# Staircases: platforms stacked on platforms. Jump onto each step on
+# the double beep; the steps rise in pitch as you climb.
 # How many steps a staircase has (lowest, highest).
 STAIR_STEPS = (3, 5)
 STAIR_HALF_WIDTH = 5.0
@@ -306,10 +312,8 @@ STAIR_HALF_WIDTH = 5.0
 # for the next one.
 STAIR_WALK_SECONDS = 2.0
 
-# Narrow bridges (level 18 on): a thin wooden bridge over a gap far too
-# wide to go around. Walk on, stay centred, and don't step off a side.
-BRIDGES_START_SECONDS = 2040.0
-BRIDGE_GAP_SECONDS = ((60.0, 85.0), (45.0, 65.0))
+# Narrow bridges: a thin wooden bridge over a gap far too wide to go
+# around. Walk on, stay centred, and don't step off a side.
 BRIDGE_HALF_WIDTH = 2.5
 GAP_HALF_WIDTH = 40.0
 # A bridge takes this many seconds to cross at the speed you had when
@@ -317,3 +321,19 @@ GAP_HALF_WIDTH = 40.0
 BRIDGE_WALK_SECONDS = 7.0
 # A warning tone plays in one ear when you're this close to that edge.
 BRIDGE_EDGE_WARNING = 1.2
+
+# Hurdles: this many seconds of level timer after platforms arrive,
+# some platforms carry a hurdle across their top, and the same time
+# after bridges arrive, so do some bridges. Up there there's no room
+# to step around it, so you jump it on the double beep.
+HURDLE_DELAY_SECONDS = 600.0
+# Chance a platform or bridge has a hurdle, once they've started:
+# (at the start, at full difficulty).
+HURDLE_CHANCE = (0.45, 0.7)
+# Seconds of running from where you land on the platform (or step onto
+# the bridge) to the double beep for the hurdle. That's your time to
+# settle in and get ready.
+HURDLE_RUNUP_SECONDS = 2.0
+# A platform or bridge with a hurdle is this many seconds of running
+# longer, so there's always plenty of room to land after it.
+HURDLE_EXTRA_SECONDS = 3.0

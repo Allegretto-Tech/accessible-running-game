@@ -233,7 +233,7 @@ def _sound_items(app):
         )
         for texture, description in (
             ("default", "The gravel path you start on."),
-            ("rocks", "Loose pebbles clicking under your feet."),
+            ("rocks", "Stones crunching and grinding under your shoes."),
             (
                 "wood",
                 "Hollow wooden knocks, like a boardwalk. Platforms, stairs, "
@@ -527,20 +527,22 @@ def _sound_items(app):
         ),
         (
             "Wall ahead",
-            "From 10 minutes on. A deep, low foghorn hum. It's too wide to walk "
+            "Arrives 5 to 7 minutes in. A deep, low foghorn hum. It's too wide to walk "
             "around, so you have to jump it.",
             obj("wall", 0.0),
         ),
         (
             "Jump now",
-            "A quick double beep leaping up. A wall or platform is in jumping range. "
+            "A quick double beep leaping up. A wall, platform, step, or hurdle is in "
+            "jumping range. "
             "Press Space now and you'll clear it.",
             lambda: s.play("jump_cue"),
         ),
         (
             "Platform ahead",
-            "From 20 minutes on. Two hollow wooden knocks from the front edge of a "
-            "platform. Turn toward them so you land in the middle.",
+            "Arrives 5 to 7 minutes after walls. Two hollow wooden knocks from "
+            "the front edge of a platform. Turn toward them so you land in the "
+            "middle.",
             obj("platform", 0.0),
         ),
         (
@@ -578,9 +580,9 @@ def _sound_items(app):
         ),
         (
             "Staircase ahead",
-            "From 30 minutes on. Three quick wooden taps climbing upward mark the "
-            "front of the next step. Each step up knocks a little higher. Jump on "
-            "the double beep.",
+            "Arrives 5 to 7 minutes after platforms. Three quick wooden taps "
+            "climbing upward mark the front of the next step. Each step up knocks "
+            "a little higher. Jump on the double beep.",
             fanfare("stair_0", "stair_1", "stair_2"),
         ),
         (
@@ -591,8 +593,8 @@ def _sound_items(app):
         ),
         (
             "Gap ahead",
-            "From 34 minutes on. A hollow, low moan of wind. That's a gap far too "
-            "wide to go around, with a narrow bridge across it.",
+            "Arrives 5 to 7 minutes after staircases. A hollow, low moan of wind. "
+            "That's a gap far too wide to go around, with a narrow bridge across it.",
             obj("gap", 0.0),
         ),
         (
