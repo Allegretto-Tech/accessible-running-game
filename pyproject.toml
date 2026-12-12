@@ -26,5 +26,14 @@ select = ["E", "F", "W", "I", "B", "UP"]
 
 [dependency-groups]
 dev = [
+    "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
+    "taskipy>=1.14.1",
 ]
+
+# Shortcuts: run any of these with `uv run task <name>`, for example
+# `uv run task build` to make a stand-alone copy of the game.
+[tool.taskipy.tasks]
+build = { cmd = "python scripts/build.py", help = "Build a stand-alone app with PyInstaller into dist/" }
+test = { cmd = "pytest", help = "Run all the tests" }
+lint = { cmd = "ruff check src tests scripts", help = "Check the code for problems" }

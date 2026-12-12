@@ -3,3 +3,7 @@
 .DS_Store
 .pytest_cache/
 .ruff_cache/
+__pycache__/
+# PyInstaller output (uv run task build)
+build/
+dist/
