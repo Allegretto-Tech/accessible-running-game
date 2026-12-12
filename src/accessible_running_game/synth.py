@@ -453,9 +453,7 @@ def _ground_wood(kind, variant):
         toe = knock(_seed(rng), 230 * pitch)
         wave += _at(toe, toe_at, total)[: len(t)] * 0.45 * rng.uniform(0.75, 1.2)
         tc = _time(0.1)
-        creak = _filter(_noise(0.1, _seed(rng)), "bandpass", (800, 1200)) * _swell(
-            tc
-        )
+        creak = _filter(_noise(0.1, _seed(rng)), "bandpass", (800, 1200)) * _swell(tc)
         wave += _at(creak, 0.05, total)[: len(t)] * 0.12
     elif kind == "land":
         wave += _at(knock(1230, 170 * pitch), 0.035, total)[: len(t)] * 0.6
@@ -545,9 +543,7 @@ def _tile_click(rng, pitch, amp, length):
     """
 
     t = _time(length)
-    snap = _filter(_noise(length, _seed(rng)), "highpass", 1800) * _env(
-        t, 480, 0.0002
-    )
+    snap = _filter(_noise(length, _seed(rng)), "highpass", 1800) * _env(t, 480, 0.0002)
     n = 7
     freqs = rng.uniform(2600, 7800, n) * pitch
     sparkle = _modes(t, freqs, rng.uniform(0.15, 0.45, n), rng.uniform(110, 230, n))

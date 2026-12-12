@@ -89,7 +89,7 @@ class SpeechSettings:
             low, high, _ = limits
             try:
                 return max(low, min(high, int(value)))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return default
 
         voice = self.voice if isinstance(self.voice, str) and self.voice else None
@@ -109,7 +109,7 @@ class SpeechSettings:
 
         try:
             data = json.loads(Path(path or SETTINGS_PATH).read_text("utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return cls()
         if not isinstance(data, dict):
             return cls()
@@ -129,6 +129,7 @@ class SpeechSettings:
         except OSError as error:
             print(f"Couldn't save speech settings ({error}).")
             return False
+
 
 try:
     from AppKit import NSSpeechPitchBaseProperty as _PITCH_BASE

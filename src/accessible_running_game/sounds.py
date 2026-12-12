@@ -258,9 +258,7 @@ class SoundBank:
         and there is no fixed order for the ear to latch onto.
         """
 
-        recent = self._recent_steps.setdefault(
-            key, deque(maxlen=FOOTSTEP_AVOID_RECENT)
-        )
+        recent = self._recent_steps.setdefault(key, deque(maxlen=FOOTSTEP_AVOID_RECENT))
         choices = [v for v in range(FOOTSTEP_VARIANTS) if v not in recent]
         variant = self._rng.choice(choices)
         recent.append(variant)

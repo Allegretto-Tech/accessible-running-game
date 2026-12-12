@@ -2100,9 +2100,7 @@ class Game:
             if ahead > -2 and dist < config.RECOVERY_CLEAR_DISTANCE:
                 gone.add(id(thing))
         # A hurdle goes with the platform or bridge it's on.
-        gone |= {
-            id(t) for t in self.things if id(t.extra.get("host")) in gone
-        }
+        gone |= {id(t) for t in self.things if id(t.extra.get("host")) in gone}
         self.things = [t for t in self.things if id(t) not in gone]
         if self.on_platform is not None and id(self.on_platform) in gone:
             self.on_platform = None
@@ -2524,9 +2522,7 @@ class Game:
         self.things.append(hurdle)
         self.hurdles_met[host.kind] += 1
         if self.hurdles_met[host.kind] == 1:
-            self.speech.say(
-                self._HURDLE_NEWS[host.kind], key="hurdle", priority=HIGH
-            )
+            self.speech.say(self._HURDLE_NEWS[host.kind], key="hurdle", priority=HIGH)
         return hurdle
 
     def _pick_powerup(self):
