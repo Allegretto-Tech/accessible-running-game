@@ -3,9 +3,9 @@ The sound bank: every synthesized sound, played through Soundstage
 Games.
 
 synth.py makes the raw waveforms. This module registers each one with
-the Soundstage Games sound registry, which makes them all once at
-startup (or reads them from its cache in ~/.soundstage, so the next
-start is quick) and plays them through the framework's Mixer. It keeps
+the Soundstage Games App's sound registry, which makes them all once
+when the game starts (or reads them from its cache in ~/.soundstage, so
+the next start is quick) and plays them through the framework's Mixer. It keeps
 the small play_* methods the game, the menus, and the sound tutorial
 all share, so the tutorial plays exactly what you hear in the game.
 
@@ -26,13 +26,9 @@ you.
 
 import random
 
-import pygame
-from soundstage_games import Mixer, SoundRegistry, Synth, register_footsteps
-from soundstage_games.cache import SoundCache
+from soundstage_games import register_footsteps
 
 from . import config, synth
-
-GAME_NAME = "Accessible Running Game"
 
 # Stair steps each knock and land on their own note.
 STAIR_PITCHES = config.STAIR_STEPS[1]
@@ -66,28 +62,15 @@ def surface(texture):
     return "gravel" if texture == "default" else texture
 
 
-def init_mixer():
-    """
-    Set the mixer up before pygame.init() so it uses our sample rate,
-    exactly, in the same format Soundstage Games starts it in.
-    """
-
-    pygame.mixer.pre_init(config.SAMPLE_RATE, -16, 2, 512, allowedchanges=0)
-
-
 class SoundBank:
-    def __init__(self, cache_folder=None):
+    def __init__(self, registry):
         """
-        Register every sound, start the framework's Mixer, and make (or
-        load from the cache) every sound. cache_folder is where made
-        sounds are kept, ~/.soundstage/cache if left out.
+        Register every sound with registry, the App's app.sounds. The
+        App makes them all when the game starts.
         """
 
-        self.mixer = Mixer(config.SAMPLE_RATE, channels=config.MIXER_CHANNELS)
-        self.synth = Synth(config.SAMPLE_RATE)
-        self.registry = SoundRegistry(
-            self.mixer, self.synth, SoundCache(cache_folder), game_name=GAME_NAME
-        )
+        self.registry = registry
+        self.mixer = registry.mixer
         self._step_count = 0
         self._rng = random.Random()
 
@@ -181,11 +164,10 @@ class SoundBank:
                 positional=name in OBJECT_KINDS,
             )
 
-        register_footsteps(self.registry, *{surface(t) for t in config.GROUND_TEXTURES})
-
-        self.mixer.start()
-        self.registry.load_all()
-        self.enabled = self.mixer.enabled
+        # The App already registers every surface in a real game; tests
+        # make headless Apps, which don't, so make sure of ours.
+        surfaces = sorted({surface(t) for t in config.GROUND_TEXTURES})
+        register_footsteps(self.registry, *surfaces)
 
     # --------------------------------------------------------------
     # General
@@ -208,14 +190,6 @@ class SoundBank:
             loop=loops == -1,
             fade_in=fade_ms / 1000.0,
         )
-
-    def update(self, dt):
-        """
-        Glide every playing sound's pan and volume along. Call once a
-        frame with the seconds since the last one.
-        """
-
-        self.mixer.update(dt)
 
     @staticmethod
     def fade_channel(handle, ms):

@@ -34,14 +34,13 @@ import math
 import random
 from dataclasses import dataclass, field
 
-import pygame
+from soundstage_games import GameArea
+from soundstage_games.screens import joined
 
 from . import config
 from .speech import HIGH, NORMAL, URGENT
 
 # Results returned by run_game.
-MENU = "menu"
-QUIT = "quit"
 
 
 # ==================================================================
@@ -2661,112 +2660,116 @@ class Game:
 
 
 # ==================================================================
-# The keyboard loop
+# The game screen
 # ==================================================================
 
-_SPEED_KEYS = {
-    pygame.K_w: 1,
-    pygame.K_UP: 1,
-    pygame.K_s: -1,
-    pygame.K_DOWN: -1,
-}
-_LEFT_KEYS = (pygame.K_a, pygame.K_LEFT)
-_RIGHT_KEYS = (pygame.K_d, pygame.K_RIGHT)
+_SPEED_KEYS = {"w": 1, "up": 1, "s": -1, "down": -1}
+_LEFT_KEYS = ("a", "left")
+_RIGHT_KEYS = ("d", "right")
 # Everything that moves or steers you: locked in a car or a rocket.
 _MOVEMENT_KEYS = (*_SPEED_KEYS, *_LEFT_KEYS, *_RIGHT_KEYS)
 
 
-def run_game(app):
+class RunningArea(GameArea):
     """
-    Play one game. Returns MENU to go back to the main menu, or QUIT
-    if the window was closed.
+    One game, as a Soundstage Games GameArea. Keys go to the Game, and
+    every frame moves it along. Escape opens the framework's pause
+    menu (Resume, or Quit to main menu, and Escape again quits), which
+    freezes the game and pauses its sounds. Once the game is over,
+    Enter or Escape goes back to the main menu.
+
+    W and S (or Up and Down) repeat on their own quick timer while held,
+    like before, instead of the framework's slower key repeat.
     """
 
-    game = Game(app.sounds, app.speech)
-    held = None  # (key, delta, next_repeat_time) for W or S being held
-    escape_until = 0.0
-    clock_time = 0.0
+    def __init__(self, sounds, speech):
+        super().__init__("Running", escape="game")
+        self.bank = sounds
+        self.speech = speech
+        self.game = None
+        self.held = None  # (key, delta, next_repeat_time) for W or S held
+        self.clock_time = 0.0
+        self.announced = False
 
-    while True:
-        dt = min(app.frame_dt(), 0.1)
-        clock_time += dt
+    def on_pushed(self):
+        # The game speaks its own "Get ready" intro when it starts.
+        self.game = Game(self.bank, self.speech)
 
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return QUIT
+    def announce(self, prefix=""):
+        # Nothing extra when the game first starts, so the game's own
+        # intro isn't cut off. Coming back from the pause menu says so.
+        if self.announced:
+            self.speak(joined(prefix, "Resumed"))
+        self.announced = True
 
-            if event.type == pygame.KEYUP:
-                if held and event.key == held[0]:
-                    held = None
-                continue
+    def on_key(self, event):
+        if event.repeat:
+            return
+        game, key = self.game, event.key
 
-            if event.type != pygame.KEYDOWN:
-                continue
-
-            key = event.key
-
-            if key in (pygame.K_LCTRL, pygame.K_RCTRL):
-                app.speech.stop()
-                continue
-
+        if key == "escape":
             if game.over:
-                if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE):
-                    app.speech.stop()
-                    app.sounds.stop_all()
-                    return MENU
-                continue
+                self.leave()
+            else:
+                self.pause()
+        elif game.over:
+            if key == "enter":
+                self.leave()
+        elif key in _MOVEMENT_KEYS and game.controls_locked:
+            self.held = None
+            game.locked_key()
+        elif key in _SPEED_KEYS:
+            delta = _SPEED_KEYS[key]
+            game.change_speed(delta)
+            self.held = (key, delta, self.clock_time + config.SPEED_REPEAT_DELAY)
+        elif key == "space":
+            game.jump()
+        elif key == "e":
+            game.speak_energy()
+        elif key == "l":
+            game.speak_lives()
+        elif key == "t":
+            game.speak_time()
+        elif key == "r":
+            game.press_rocket()
+        elif key == "c":
+            game.toggle_autopilot()
+        elif key == "v":
+            game.press_vehicle()
+        elif key == "f1":
+            game.speak_help()
 
-            if key == pygame.K_ESCAPE:
-                if clock_time < escape_until:
-                    app.speech.stop()
-                    app.sounds.stop_all()
-                    return MENU
-                escape_until = clock_time + 3.0
-                app.speech.say(
-                    "Press Escape again to quit to the main menu.",
-                    key="escape",
-                    priority=HIGH,
-                    replace=True,
-                )
-            elif key in _MOVEMENT_KEYS and game.controls_locked:
-                held = None
-                game.locked_key()
-            elif key in _SPEED_KEYS:
-                delta = _SPEED_KEYS[key]
-                game.change_speed(delta)
-                held = (key, delta, clock_time + config.SPEED_REPEAT_DELAY)
-            elif key == pygame.K_SPACE:
-                game.jump()
-            elif key == pygame.K_e:
-                game.speak_energy()
-            elif key == pygame.K_l:
-                game.speak_lives()
-            elif key == pygame.K_t:
-                game.speak_time()
-            elif key == pygame.K_r:
-                game.press_rocket()
-            elif key == pygame.K_c:
-                game.toggle_autopilot()
-            elif key == pygame.K_v:
-                game.press_vehicle()
-            elif key == pygame.K_F1:
-                game.speak_help()
+    def on_key_up(self, key):
+        if self.held and key == self.held[0]:
+            self.held = None
+
+    def on_update(self, dt):
+        dt = min(dt, 0.1)
+        self.clock_time += dt
+        game = self.game
 
         # Holding W or S repeats the speed change quickly.
         if game.controls_locked:
-            held = None
-        if held and clock_time >= held[2] and not game.over:
-            game.change_speed(held[1], repeat=True)
-            held = (held[0], held[1], clock_time + config.SPEED_REPEAT_INTERVAL)
+            self.held = None
+        if self.held and self.clock_time >= self.held[2] and not game.over:
+            game.change_speed(self.held[1], repeat=True)
+            self.held = (
+                self.held[0],
+                self.held[1],
+                self.clock_time + config.SPEED_REPEAT_INTERVAL,
+            )
 
-        pressed = pygame.key.get_pressed()
         turn = 0
         if not game.controls_locked:
-            if any(pressed[k] for k in _RIGHT_KEYS):
+            if any(self.is_held(k) for k in _RIGHT_KEYS):
                 turn += 1
-            if any(pressed[k] for k in _LEFT_KEYS):
+            if any(self.is_held(k) for k in _LEFT_KEYS):
                 turn -= 1
-
         game.update(dt, turn)
-        app.draw_status(game)
-        app.end_frame()
+
+    def leave(self):
+        """Stop every sound and the speech, and go back to the main menu."""
+        self.speech.stop()
+        self.bank.stop_all()
+        self.app.sounds.play("ui.menu.back")
+        self.quit_game()

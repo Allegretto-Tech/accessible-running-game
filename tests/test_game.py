@@ -347,15 +347,15 @@ def test_long_random_game_runs():
         assert len(g.things) < 40
 
 
-def test_sound_bank_builds(tmp_path):
-    import pygame
+def test_sound_bank_builds():
+    from soundstage_games import App
 
     from accessible_running_game import sounds
 
-    sounds.init_mixer()
-    pygame.init()
+    app = App("Sound Bank Test", headless=True, sample_rate=config.SAMPLE_RATE)
+    bank = sounds.SoundBank(app.sounds)
+    app.start()
     try:
-        bank = sounds.SoundBank(cache_folder=tmp_path)
         assert bank.registry.has("obstacle")
         assert bank.mixer.has_muffled("obstacle")
         assert not bank.mixer.has_muffled("menu_move")
@@ -370,12 +370,11 @@ def test_sound_bank_builds(tmp_path):
                 assert bank.registry.has(f"footstep.{kind}.{name}")
         handle = bank.play("rocket_engine", loops=-1)
         bank.set_pan(handle, 0.5, 0.5)
-        bank.update(0.2)
+        app.step(0.2)
         bank.fade_channel(handle, 100)
         assert bank.play("no_such_sound") is None
     finally:
-        bank.mixer.shutdown()
-        pygame.quit()
+        app.shutdown()
 
 
 def test_format_duration():

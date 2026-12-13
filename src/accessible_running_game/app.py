@@ -1,21 +1,28 @@
 """
-The application shell: the window, sound, speech, and menus.
+The application shell: menus, speech, and sound, on Soundstage Games.
 
 Main menu items: Start running, How to play, Learn game sounds, Speech
-options, and Exit. Up and Down arrows move (wrapping at the ends), Home
-and End jump to the first and last item, Enter chooses, Escape goes
-back (or exits from the main menu), and Control stops speech. On a
-setting, like speech rate, Left and Right arrows change it.
+options, and Exit. These are Soundstage Games menus: Up and Down arrows
+move (wrapping at the ends), Home and End jump to the first and last
+item, a letter jumps to the next item starting with it, Enter chooses,
+Escape or Left Arrow closes a submenu, and Control stops speech. Sit on
+an item a moment to hear its hint. On a setting, like speech rate, Left
+and Right arrows change it.
 
-The window draws a small text readout of the game for any sighted
-helper sitting nearby, but nothing in it is needed to play.
+The game's own speech (speech.py) keeps its message queue and its voice,
+rate, pitch, and volume settings. RunnerSpeaker wraps it so the
+framework can drive it, until Soundstage Games grows its own speech
+settings.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
-import pygame
+from soundstage_games import App, Menu, MenuItem
+from soundstage_games.screens import joined
+from soundstage_games.speech import Speaker
 
-from . import config, game, sounds
+from . import config, game
+from .sounds import STAIR_PITCHES, SoundBank
 from .speech import (
     HIGH,
     PITCH_RANGE,
@@ -25,171 +32,145 @@ from .speech import (
     SpeechSettings,
 )
 
-FPS = 60
-QUIT = "quit"
+TITLE = "Accessible Running Game"
 
 
-@dataclass
-class MenuItem:
-    label: str
-    value: object = None
-    description: str = ""
-    action: object = None  # if set, run it and stay in the menu
-    # If set, Left and Right arrows call adjust(-1 or 1), which updates
-    # the label, and the new label is spoken.
-    adjust: object = None
+class RunnerSpeaker(Speaker):
+    """
+    The game's own Speech, wrapped as a Soundstage Games Speaker, so the
+    framework's menus and the Control key speak and stop through it.
+    The game itself still calls speech.say directly, for its keys and
+    priorities.
+    """
 
-    def spoken(self, index, count):
-        text = f"{self.label}, {index + 1} of {count}."
-        if self.description:
-            text += f" {self.description}"
-        return text
+    def __init__(self, speech):
+        super().__init__()
+        self.speech = speech
 
+    def _say(self, text):
+        self.speech.say(text)
 
-class App:
-    def __init__(self):
-        sounds.init_mixer()
-        pygame.init()
+    def _stop(self):
+        self.speech.stop()
 
-        self.screen = pygame.display.set_mode((640, 220))
-        pygame.display.set_caption("Accessible Running Game")
-        self.clock = pygame.time.Clock()
-        self.font = pygame.font.Font(None, 30)
-        self._lines = []
-
-        self.speech = Speech(settings=SpeechSettings.load())
-        self.speech.say("Loading sounds.", key="loading")
-        self.speech.pump()
-        self.sounds = sounds.SoundBank()
-
-    # --------------------------------------------------------------
-    # Frames
-    # --------------------------------------------------------------
-
-    def frame_dt(self):
-        """
-        Seconds since the last frame (also caps the frame rate). It
-        also glides every playing sound's pan and volume along.
-        """
-
-        dt = self.clock.tick(FPS) / 1000.0
-        self.sounds.update(dt)
-        return dt
-
-    def show_text(self, *lines):
-        self._lines = list(lines)
-
-    def draw_status(self, g):
-        if g.over:
-            self.show_text("Game over", f"Distance {round(g.distance)} squares")
-            return
-        flags = []
-        if g.autopilot:
-            flags.append("autopilot")
-        if g.car is not None:
-            flags.append(f"car: {g.car['phase']}")
-        if g.rocketing:
-            flags.append(f"rocket, {max(0, round(g.land_at - g.time))}s left")
-        elif g.airborne:
-            flags.append("in the air")
-        elif g.on_platform is not None and g.on_platform.kind == "stair":
-            flags.append(f"on step {g.on_platform.extra['step'] + 1}")
-        elif g.on_platform is not None:
-            flags.append("on a platform")
-        elif g.on_bridge is not None:
-            flags.append("on a bridge")
-        if g.ground != "default":
-            flags.append(f"{g.ground} ground")
-        if g.multiplier_left:
-            flags.append(f"x{g.multiplier} for {g.multiplier_left} more")
-        if g.safe:
-            flags.append("safe")
-        self.show_text(
-            f"Speed {g.speed} (top {g.cap})   Energy {round(g.energy)}%   "
-            f"Lives {g.lives}   Rockets {g.rockets}   Cars {g.vehicles}",
-            f"Distance {round(g.distance)} squares   Heading {round(g.heading)} deg   "
-            f"Time {int(g.time) // 60}:{int(g.time) % 60:02d}   Level {g.level}",
-            ", ".join(flags),
-        )
-
-    def end_frame(self):
-        self.screen.fill((10, 10, 20))
-        for i, line in enumerate(self._lines):
-            if line:
-                img = self.font.render(line, True, (230, 230, 230))
-                self.screen.blit(img, (20, 20 + i * 36))
-        pygame.display.flip()
+    def pump(self):
         self.speech.pump()
 
-    def close(self):
+    @property
+    def is_speaking(self):
+        return self.speech.busy
+
+    def shutdown(self):
         self.speech.shutdown()
-        pygame.quit()
 
-    # --------------------------------------------------------------
-    # Menus
-    # --------------------------------------------------------------
 
-    def run_menu(self, title, items, index=0, intro=""):
-        """
-        Returns the chosen item's value, None for Escape, or QUIT if
-        the window was closed.
-        """
+class Runner:
+    """
+    Everything the menus share: the framework App, the game's Speech,
+    and its SoundBank. later() runs something after a pause, for sound
+    sequences in the tutorial, and remembers it so it can be cancelled.
+    """
 
-        count = len(items)
+    def __init__(self, app, speech, sounds):
+        self.app = app
+        self.speech = speech
+        self.sounds = sounds
+        self.pending = []
 
-        def announce(prefix=""):
-            self.speech.say(prefix + items[index].spoken(index, count), interrupt=True)
+    def later(self, seconds, action):
+        self.pending.append(self.app.after(seconds, action))
 
-        announce(f"{title}. {intro} " if intro else f"{title}. ")
+    def cancel_pending(self):
+        for timer in self.pending:
+            timer.cancel()
+        self.pending.clear()
 
-        while True:
-            self.frame_dt()
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    return QUIT
-                if event.type != pygame.KEYDOWN:
-                    continue
-                key = event.key
 
-                if key in (pygame.K_LCTRL, pygame.K_RCTRL):
-                    self.speech.stop()
-                elif key == pygame.K_ESCAPE:
-                    self.sounds.play("menu_back")
-                    return None
-                elif key in (pygame.K_UP, pygame.K_DOWN, pygame.K_w, pygame.K_s):
-                    step = -1 if key in (pygame.K_UP, pygame.K_w) else 1
-                    new = (index + step) % count
-                    wrapped = (step < 0 and new > index) or (step > 0 and new < index)
-                    index = new
-                    self.sounds.play("menu_wrap" if wrapped else "menu_move")
-                    announce()
-                elif key in (pygame.K_HOME, pygame.K_END):
-                    index = 0 if key == pygame.K_HOME else count - 1
-                    self.sounds.play("menu_move")
-                    announce()
-                elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
-                    item = items[index]
-                    if item.adjust is None:
-                        continue
-                    step = -1 if key in (pygame.K_LEFT, pygame.K_a) else 1
-                    changed = item.adjust(step)
-                    # A blocked thud means it's already at the end.
-                    self.sounds.play("menu_move" if changed else "speed_blocked")
-                    self.speech.say(item.label, interrupt=True)
-                elif key == pygame.K_F1:
-                    announce(f"{title}. Use up and down arrows, then Enter. ")
-                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
-                    item = items[index]
-                    if item.adjust is not None and item.action is None:
-                        announce()
-                    elif item.action is not None:
-                        item.action()
-                    else:
-                        self.sounds.play("menu_select")
-                        return item.value
+class RunnerMenu(Menu):
+    """
+    A Soundstage Games menu that says a short intro each time it opens,
+    like "Press Enter to hear each sound."
+    """
 
-            self.show_text(title, items[index].label)
-            self.end_frame()
+    def __init__(self, title, intro=""):
+        super().__init__(title)
+        self.intro = intro
+        self._fresh = False
+
+    def on_pushed(self):
+        super().on_pushed()
+        self._fresh = True
+
+    def announce(self, prefix=""):
+        if self._fresh and self.intro:
+            prefix = joined(prefix, self.intro)
+        self._fresh = False
+        super().announce(prefix)
+
+
+class SoundsMenu(RunnerMenu):
+    """
+    The sound tutorial. Enter plays the item's sounds without the menu's
+    select click, cutting off any sequence still playing, and leaving
+    the menu stops one too.
+    """
+
+    def __init__(self, runner, title, intro=""):
+        super().__init__(title, intro)
+        self.runner = runner
+
+    def activate(self):
+        item = self.focused
+        if item is None or item.on_activate is None:
+            return
+        self.runner.cancel_pending()
+        item.on_activate(item)
+
+    def on_popped(self):
+        self.runner.cancel_pending()
+        super().on_popped()
+
+
+class AdjustableItem(MenuItem):
+    """
+    A menu item for a setting. adjust(step) is called with -1 for Left
+    Arrow and 1 for Right Arrow, and returns False if it's already at
+    that end.
+    """
+
+    def __init__(self, name, adjust, hint=""):
+        super().__init__(name, hint=hint)
+        self.adjust = adjust
+
+
+class OptionsMenu(RunnerMenu):
+    """
+    A menu whose AdjustableItems change with Left and Right arrows,
+    saying the new value. Left Arrow on any other item still closes the
+    menu, like every submenu.
+    """
+
+    def __init__(self, runner, title, intro=""):
+        super().__init__(title, intro)
+        self.runner = runner
+
+    def handle_key(self, event):
+        item = self.focused
+        if (
+            event.key in ("left", "right")
+            and not event.primary
+            and isinstance(item, AdjustableItem)
+        ):
+            self._cancel_hint()
+            changed = item.adjust(-1 if event.key == "left" else 1)
+            # A blocked thud means it's already at the end.
+            if changed:
+                self.app.sounds.play("ui.menu.move")
+            else:
+                self.runner.sounds.play("speed_blocked")
+            self.speak(item.name)
+            return True
+        return super().handle_key(event)
 
 
 # ==================================================================
@@ -198,6 +179,11 @@ class App:
 
 
 def _sound_items(app):
+    """
+    Every tutorial entry as (name, description, play). app is the
+    Runner; sequences of sounds are spaced out with app.later.
+    """
+
     s = app.sounds
 
     def obj(kind, pan, behind=False):
@@ -206,9 +192,11 @@ def _sound_items(app):
     def steps(level, texture="default"):
         def play():
             s._step_count = 0
-            for _ in range(3):
-                s.play_footstep(level, texture)
-                _wait(app, game.step_interval(level))
+            for i in range(3):
+                app.later(
+                    i * game.step_interval(level),
+                    lambda: s.play_footstep(level, texture),
+                )
 
         return play
 
@@ -219,12 +207,13 @@ def _sound_items(app):
 
         def play():
             s._step_count = 0
+            at = 0.0
             for level, count in ((6, 3), (22, 4)):
                 for _ in range(count):
-                    s.play_footstep(level, texture)
-                    _wait(app, game.step_interval(level))
-                _wait(app, 0.3)
-            s.play_landing(texture)
+                    app.later(at, lambda lv=level: s.play_footstep(lv, texture))
+                    at += game.step_interval(level)
+                at += 0.3
+            app.later(at, lambda: s.play_landing(texture))
 
         return play
 
@@ -251,27 +240,29 @@ def _sound_items(app):
 
     def ticks(levels, up):
         def play():
-            for level in levels:
-                s.play_speed_change(level, up)
-                _wait(app, 0.09)
+            for i, level in enumerate(levels):
+                app.later(i * 0.09, lambda lv=level: s.play_speed_change(lv, up))
 
         return play
 
     def fanfare(*names):
         def play():
-            for name in names:
-                s.play(name)
-                _wait(app, 0.35)
+            for i, name in enumerate(names):
+                app.later(i * 0.35, lambda n=name: s.play(n))
 
         return play
 
     def car_start():
         def play():
             s.play("car_door_open", pan=-0.3)
-            _wait(app, config.CAR_DOOR_SECONDS)
-            s.play("car_door_close", pan=-0.3)
-            _wait(app, config.CAR_KEY_SECONDS)
-            s.play("car_ignition")
+            app.later(
+                config.CAR_DOOR_SECONDS,
+                lambda: s.play("car_door_close", pan=-0.3),
+            )
+            app.later(
+                config.CAR_DOOR_SECONDS + config.CAR_KEY_SECONDS,
+                lambda: s.play("car_ignition"),
+            )
 
         return play
 
@@ -279,9 +270,9 @@ def _sound_items(app):
         playing = []
 
         def play():
-            if playing and playing[0] is not None and playing[0].get_busy():
-                for channel in playing:
-                    s.stop_channel(channel)
+            if playing and playing[0] is not None and playing[0].is_playing:
+                for handle in playing:
+                    s.stop_channel(handle)
                 playing.clear()
                 return
             playing.clear()
@@ -297,9 +288,8 @@ def _sound_items(app):
 
     def stair_climb():
         def play():
-            for i in range(sounds.STAIR_PITCHES):
-                s.play(f"stair_land_{i}")
-                _wait(app, 0.5)
+            for i in range(STAIR_PITCHES):
+                app.later(i * 0.5, lambda n=i: s.play(f"stair_land_{n}"))
 
         return play
 
@@ -676,41 +666,28 @@ def _toggle(s, name):
     For long sounds: Enter starts it, Enter again stops it.
     """
 
-    playing = {"channel": None}
+    playing = {"handle": None}
 
     def play():
-        channel = playing["channel"]
-        if channel is not None and channel.get_busy():
-            s.stop_channel(channel)
-            playing["channel"] = None
+        handle = playing["handle"]
+        if handle is not None and handle.is_playing:
+            s.stop_channel(handle)
+            playing["handle"] = None
         else:
-            playing["channel"] = s.play(name)
+            playing["handle"] = s.play(name)
 
     return play
 
 
-def _wait(app, seconds):
-    """
-    Pause briefly (for sound sequences) while keeping speech alive.
-    """
-
-    end = pygame.time.get_ticks() + int(seconds * 1000)
-    while pygame.time.get_ticks() < end:
-        pygame.event.pump()
-        app.speech.pump()
-        app.sounds.update(0.01)
-        pygame.time.wait(10)
-
-
-def run_sound_tutorial(app):
-    items = []
-    for label, description, play in _sound_items(app):
-        items.append(MenuItem(label, description=description, action=play))
-    return app.run_menu(
+def sound_tutorial(runner):
+    menu = SoundsMenu(
+        runner,
         "Learn game sounds",
-        items,
         intro="Press Enter to hear each sound. Escape goes back.",
     )
+    for label, description, play in _sound_items(runner):
+        menu.add_item(label, lambda item, play=play: play(), hint=description)
+    return menu
 
 
 # ==================================================================
@@ -731,14 +708,14 @@ def _step_number(value, limits, step):
     return None if new == value else new
 
 
-def run_speech_options(app):
+def speech_options(runner):
     """
     Voice, rate, pitch, and volume. Left and Right arrows change the
     one you're on, the change is heard right away, and it's saved to
     the settings file straight away so the game remembers it.
     """
 
-    speech = app.speech
+    speech = runner.speech
     voices = speech.voices()
     hint = "Left and right arrows change it."
 
@@ -751,10 +728,10 @@ def run_speech_options(app):
 
     def labels():
         st = speech.settings
-        voice_item.label = f"Voice: {voice_name()}"
-        rate_item.label = f"Rate: {st.rate} words per minute"
-        pitch_item.label = f"Pitch: {st.pitch} percent"
-        volume_item.label = f"Volume: {st.volume} percent"
+        voice_item.name = f"Voice: {voice_name()}"
+        rate_item.name = f"Rate: {st.rate} words per minute"
+        pitch_item.name = f"Pitch: {st.pitch} percent"
+        volume_item.name = f"Volume: {st.volume} percent"
 
     def change(**fields):
         settings = replace(speech.settings, **fields)
@@ -782,7 +759,7 @@ def run_speech_options(app):
 
         return adjust
 
-    def reset():
+    def reset(item):
         change(**vars(SpeechSettings()))
         speech.say("Speech options reset to the defaults.", interrupt=True)
 
@@ -790,36 +767,31 @@ def run_speech_options(app):
         voice_hint = f"{hint} There are {len(voices)} voices."
     else:
         voice_hint = "No voices found, so this can't be changed."
-    voice_item = MenuItem("", description=voice_hint, adjust=adjust_voice)
-    rate_item = MenuItem("", description=hint, adjust=adjuster("rate", RATE_RANGE))
-    pitch_item = MenuItem("", description=hint, adjust=adjuster("pitch", PITCH_RANGE))
-    volume_item = MenuItem(
-        "", description=hint, adjust=adjuster("volume", VOLUME_RANGE)
-    )
+    voice_item = AdjustableItem("Voice", adjust_voice, hint=voice_hint)
+    rate_item = AdjustableItem("Rate", adjuster("rate", RATE_RANGE), hint=hint)
+    pitch_item = AdjustableItem("Pitch", adjuster("pitch", PITCH_RANGE), hint=hint)
+    volume_item = AdjustableItem("Volume", adjuster("volume", VOLUME_RANGE), hint=hint)
     labels()
 
-    items = [
-        voice_item,
-        rate_item,
-        pitch_item,
-        volume_item,
-        MenuItem(
-            "Test speech",
-            description="Press Enter to hear a sample.",
-            action=lambda: speech.say(SPEECH_SAMPLE, interrupt=True),
-        ),
-        MenuItem(
-            "Reset to defaults",
-            description="Press Enter to go back to the normal voice settings.",
-            action=reset,
-        ),
-        MenuItem("Back", "back"),
-    ]
-    return app.run_menu(
+    menu = OptionsMenu(
+        runner,
         "Speech options",
-        items,
         intro="Changes are saved automatically. Escape goes back.",
     )
+    for item in (voice_item, rate_item, pitch_item, volume_item):
+        menu.add_child(item)
+    menu.add_item(
+        "Test speech",
+        lambda item: speech.say(SPEECH_SAMPLE, interrupt=True),
+        hint="Press Enter to hear a sample.",
+    )
+    menu.add_item(
+        "Reset to defaults",
+        reset,
+        hint="Press Enter to go back to the normal voice settings.",
+    )
+    menu.add_item("Back", lambda item: menu.close())
+    return menu
 
 
 # ==================================================================
@@ -902,49 +874,39 @@ HOW_TO_PLAY = (
 
 
 def main():
-    app = App()
-    try:
-        _main_menu(app)
-    finally:
-        app.close()
+    speech = Speech(settings=SpeechSettings.load())
+    app = App(
+        TITLE,
+        artist="Lawrence",
+        speaker=RunnerSpeaker(speech),
+        sample_rate=config.SAMPLE_RATE,
+        channels=config.MIXER_CHANNELS,
+    )
+    runner = Runner(app, speech, SoundBank(app.sounds))
+    app.run(main_menu(runner))
 
 
-def _main_menu(app):
-    items = [
-        MenuItem("Start running", "start"),
-        MenuItem(
-            "How to play",
-            description="Press Enter to hear it.",
-            action=lambda: app.speech.say(HOW_TO_PLAY, interrupt=True, priority=HIGH),
-        ),
-        MenuItem("Learn game sounds", "sounds"),
-        MenuItem("Speech options", "speech"),
-        MenuItem("Exit", "exit"),
-    ]
-    index = 0
-    intro = "Welcome to Accessible Running Game. Use up and down arrows, then Enter."
+def main_menu(runner):
+    app, speech = runner.app, runner.speech
 
-    while True:
-        choice = app.run_menu("Main menu", items, index, intro)
-        intro = ""
+    def start(item):
+        app.push(game.RunningArea(runner.sounds, speech))
 
-        if choice == QUIT:
-            return
-        if choice in (None, "exit"):
-            app.speech.say("Goodbye.", interrupt=True)
-            _wait(app, 1.2)
-            return
+    def exit_game(item):
+        speech.say("Goodbye.", interrupt=True)
+        app.after(1.2, app.quit)
 
-        index = next(i for i, item in enumerate(items) if item.value == choice)
-
-        if choice == "start":
-            result = game.run_game(app)
-            if result == game.QUIT:
-                return
-            app.sounds.play("menu_back")
-        elif choice == "sounds":
-            if run_sound_tutorial(app) == QUIT:
-                return
-        elif choice == "speech":
-            if run_speech_options(app) == QUIT:
-                return
+    menu = RunnerMenu(
+        "Main",
+        intro="Welcome to Accessible Running Game. Use up and down arrows, then Enter.",
+    )
+    menu.add_item("Start running", start)
+    menu.add_item(
+        "How to play",
+        lambda item: speech.say(HOW_TO_PLAY, interrupt=True, priority=HIGH),
+        hint="Press Enter to hear it.",
+    )
+    menu.add_submenu("Learn game sounds", sound_tutorial(runner))
+    menu.add_submenu("Speech options", speech_options(runner))
+    menu.add_item("Exit", exit_game)
+    return menu
