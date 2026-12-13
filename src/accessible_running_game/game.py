@@ -34,7 +34,8 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from soundstage_games import GameArea
+from soundstage_games import GameArea, Listener
+from soundstage_games.positional import place
 from soundstage_games.screens import joined
 
 from . import config
@@ -2597,6 +2598,7 @@ class Game:
 
     def _ping_things(self):
         hearing = self.hearing_distance
+        listener = Listener(self.x, self.y, self.heading)
 
         for thing in self.things:
             if self.time < thing.next_ping:
@@ -2606,33 +2608,15 @@ class Game:
                 thing.next_ping = self.time + 0.25
                 continue
 
-            ahead, side, dist = self.relative(thing)
+            _, _, dist = self.relative(thing)
             if dist > hearing:
                 thing.next_ping = self.time + 0.25
                 continue
 
-            closeness = 1.0 - dist / hearing
-            volume = 0.12 + 0.88 * closeness**1.6
+            # Something that's just appeared fades in over its first
+            # second, so it never pops in at full volume.
             fade = min(1.0, (self.time - thing.born) / config.FADE_IN_SECONDS)
-            volume *= 0.2 + 0.8 * fade
-
-            behind = ahead < 0
-            if behind:
-                volume *= config.BEHIND_VOLUME
-
-            # The swarm is below you while you're up on its platform or
-            # flying over it: muffled and quieter.
-            if (
-                thing.kind == "field"
-                and dist < 0.01
-                and (self.on_platform is not None or self.airborne)
-            ):
-                behind = True
-                volume *= 0.35
-
-            # Pan by the angle to the thing: straight ahead is centre,
-            # directly to your side is fully in that ear.
-            pan = side / dist if dist > 0.01 else 0.0
+            fade = 0.2 + 0.8 * fade
 
             # Each step's knock is pitched by how high it is.
             sound = thing.kind
@@ -2642,10 +2626,28 @@ class Game:
                 # A hurdle buzzes like any obstacle; the double beep
                 # tells you it's one to jump.
                 sound = "obstacle"
-            elif thing.extra.get("car"):
+
+            # The framework places the ping: straight ahead is centre,
+            # directly to your side is fully in that ear, closer is
+            # louder, and the further behind you it is, the more of the
+            # muffled copy plays, so it dulls gradually as it passes.
+            x, y = self.nearest_point(thing)
+            spot = place(listener, x, y, hearing)
+            if thing.extra.get("car"):
                 # Car pickups ring above the engine, dead centre.
-                sound, pan, behind = f"car_{thing.kind}", 0.0, False
-            self.sounds.play_object(sound, pan, volume, behind)
+                self.sounds.play_object(
+                    f"car_{thing.kind}", 0.0, spot.volume * fade, False
+                )
+            elif (
+                thing.kind == "field"
+                and dist < 0.01
+                and (self.on_platform is not None or self.airborne)
+            ):
+                # The swarm is below you while you're up on its platform
+                # or flying over it: muffled and quieter.
+                self.sounds.play_object(sound, 0.0, spot.volume * fade * 0.35, True)
+            else:
+                self.sounds.play_object_at(sound, listener, x, y, hearing, fade)
 
             if thing.kind in HAZARD_KINDS:
                 near, far = config.PING_INTERVAL_NEAR, config.PING_INTERVAL_FAR

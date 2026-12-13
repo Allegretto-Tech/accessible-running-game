@@ -18,6 +18,7 @@ settings.
 from dataclasses import replace
 
 from soundstage_games import App, Menu, MenuItem
+from soundstage_games.game_area import GAME_BUSES
 from soundstage_games.screens import joined
 from soundstage_games.speech import Speaker
 
@@ -112,7 +113,7 @@ class SoundsMenu(RunnerMenu):
     """
     The sound tutorial. Enter plays the item's sounds without the menu's
     select click, cutting off any sequence still playing, and leaving
-    the menu stops one too.
+    the menu stops one too, along with any sound still playing.
     """
 
     def __init__(self, runner, title, intro=""):
@@ -127,7 +128,11 @@ class SoundsMenu(RunnerMenu):
         item.on_activate(item)
 
     def on_popped(self):
+        # Cancel sequences still waiting, and stop anything still
+        # sounding, like a looping car, so it can't follow you into a
+        # game. Only the interface bus keeps going, for the back sound.
         self.runner.cancel_pending()
+        self.app.mixer.stop_buses(GAME_BUSES)
         super().on_popped()
 
 
@@ -191,7 +196,7 @@ def _sound_items(app):
 
     def steps(level, texture="default"):
         def play():
-            s._step_count = 0
+            s.footsteps.steps_taken = 0
             for i in range(3):
                 app.later(
                     i * game.step_interval(level),
@@ -206,7 +211,7 @@ def _sound_items(app):
         """
 
         def play():
-            s._step_count = 0
+            s.footsteps.steps_taken = 0
             at = 0.0
             for level, count in ((6, 3), (22, 4)):
                 for _ in range(count):

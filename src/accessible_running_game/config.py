@@ -142,8 +142,8 @@ PING_INTERVAL_NEAR = 0.22
 PING_INTERVAL_FAR = 1.25
 POWERUP_PING_INTERVAL_NEAR = 0.35
 POWERUP_PING_INTERVAL_FAR = 1.5
-# Sounds behind you are this much quieter (and muffled).
-BEHIND_VOLUME = 0.45
+# How much quieter and duller things behind you sound is the
+# framework's positional audio (soundstage_games.positional).
 # Newly spawned things fade in over this long so they never pop in.
 FADE_IN_SECONDS = 1.0
 

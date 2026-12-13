@@ -141,3 +141,17 @@ def test_exit_quits_after_saying_goodbye(runner):
     assert app.running
     app.step(1.5)
     assert not app.running
+
+
+def test_leaving_the_tutorial_stops_a_looping_sound(runner):
+    app = runner.app
+    for _ in range(2):
+        app.press("down")
+    app.press("enter")
+    tutorial = app.top
+    cruise = next(item for item in tutorial.items if item.name == "Top speed")
+    cruise.on_activate(cruise)
+    playing = [h for h in app.mixer._playing_handles() if h.bus != "ui"]
+    assert playing
+    app.press("escape")
+    assert not any(h.is_playing for h in playing)

@@ -10,8 +10,10 @@ the small play_* methods the game, the menus, and the sound tutorial
 all share, so the tutorial plays exactly what you hear in the game.
 
 Footsteps come from the framework's built-in footsteps, which started
-life in this game. "default", the gravel path, is the framework's
-gravel surface.
+life in this game, played through its Footsteps class so left and right
+feet alternate the same way in every Soundstage game. The game still
+decides when each step lands, since one step is one stride of distance
+covered. "default", the gravel path, is the framework's gravel surface.
 
 Panning is the framework's equal-power curve: as a sound moves from
 left to right, its total loudness stays even instead of dipping in the
@@ -21,12 +23,13 @@ jumping, so the game's per-frame panning sounds smooth.
 
 Things in the world that ping are registered as positional, so the
 framework keeps a muffled copy of each for when it's behind (or below)
-you.
+you. play_object_at places a ping with the framework's positional
+maths: both copies play together, crossfading by how far behind you
+the thing is, so a ping gets duller gradually as it swings past your
+shoulder instead of switching all at once.
 """
 
-import random
-
-from soundstage_games import register_footsteps
+from soundstage_games import Footsteps, register_footsteps
 
 from . import config, synth
 
@@ -71,8 +74,6 @@ class SoundBank:
 
         self.registry = registry
         self.mixer = registry.mixer
-        self._step_count = 0
-        self._rng = random.Random()
 
         recipes = {
             "obstacle": synth.obstacle_ping,
@@ -168,6 +169,11 @@ class SoundBank:
         # make headless Apps, which don't, so make sure of ours.
         surfaces = sorted({surface(t) for t in config.GROUND_TEXTURES})
         register_footsteps(self.registry, *surfaces)
+        # The game times its own steps, so nothing calls update; it
+        # just asks for one step at a time.
+        self.footsteps = Footsteps(
+            self.registry, surface("default"), volume=config.MASTER_VOLUME
+        )
 
     # --------------------------------------------------------------
     # General
@@ -220,29 +226,25 @@ class SoundBank:
 
     def play_footstep(self, speed_level, texture="default"):
         """
-        Left and right feet alternate, each nudged a little to its own
-        side. The framework picks a random variant of the step that
-        wasn't heard recently, and each one gets a touch of random
-        loudness and placement, the way no two real footfalls land
+        One footstep through the framework's Footsteps: left and right
+        feet alternate, each nudged a little to its own side, with a
+        touch of random loudness, the way no two real footfalls land
         exactly alike. texture is the ground underfoot, one of
         config.GROUND_TEXTURES.
         """
 
         kind = "run" if speed_level >= config.RUN_SPEED else "walk"
-        self._step_count += 1
-        foot_pan = -0.15 if self._step_count % 2 else 0.15
-        foot_pan += self._rng.uniform(-0.04, 0.04)
-        # Faster steps land harder, and each one a little differently.
-        volume = 0.75 + 0.25 * speed_level / config.MAX_SPEED
-        volume *= self._rng.uniform(0.86, 1.0)
-        return self.play(f"footstep.{kind}.{surface(texture)}", foot_pan, volume)
+        self.footsteps.set_surface(surface(texture))
+        # Faster steps land harder.
+        self.footsteps.step(kind, 0.75 + 0.25 * speed_level / config.MAX_SPEED)
 
     def play_landing(self, texture="default"):
         """
         Both feet hitting the ground after a jump, on this texture.
         """
 
-        return self.play(f"footstep.land.{surface(texture)}")
+        self.footsteps.set_surface(surface(texture))
+        self.footsteps.land()
 
     def play_speed_change(self, level, up):
         if level <= 0:
@@ -259,4 +261,26 @@ class SoundBank:
             return None
         return self.registry.play(
             kind, pan=pan, volume=volume * config.MASTER_VOLUME, muffled=behind
+        )
+
+    def play_object_at(self, kind, listener, x, y, hearing, volume=1.0):
+        """
+        Play kind, one of OBJECT_KINDS, from the spot (x, y), placed for
+        listener, a framework Listener standing where you are and
+        facing your heading. The framework works out the pan, the
+        distance fade out to hearing squares, and how much of the
+        muffled copy to play from how far behind you it is. volume
+        multiplies all that, like the fade in for something that's just
+        appeared.
+        """
+
+        if not self.registry.has(kind):
+            return None
+        return self.registry.play_at(
+            kind,
+            listener,
+            x,
+            y,
+            volume=volume * config.MASTER_VOLUME,
+            hearing_distance=hearing,
         )

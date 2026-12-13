@@ -1,6 +1,5 @@
 import math
 import os
-import random
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -37,6 +36,12 @@ class FakeSounds:
 
     def play_object(self, kind, pan, volume, behind):
         self.played.append(("ping", kind, round(pan, 2), behind))
+
+    def play_object_at(self, kind, listener, x, y, hearing, volume=1.0):
+        from soundstage_games.positional import place
+
+        spot = place(listener, x, y, hearing)
+        self.played.append(("ping", kind, round(spot.pan, 2), round(spot.behind, 2)))
 
     def stop_channel(self, channel):
         pass
@@ -1296,17 +1301,45 @@ def test_car_and_rocket_backgrounds_are_true_stereo():
         assert correlation(recipe()) < 0.97
 
 
-def test_running_footsteps_start_at_speed_twenty_one():
+def test_running_footsteps_start_at_speed_twenty_one_and_pings_fade_behind():
+    from soundstage_games import App, Listener
+
     from accessible_running_game import sounds
 
-    bank = sounds.SoundBank.__new__(sounds.SoundBank)
-    bank._step_count = 0
-    bank._rng = random.Random(1)
-    bank.play = lambda name, *args: name
-    assert config.RUN_SPEED == 21
-    assert bank.play_footstep(20, "grass") == "footstep.walk.grass"
-    assert bank.play_footstep(21, "grass") == "footstep.run.grass"
-    assert bank.play_footstep(13) == "footstep.walk.gravel"
+    app = App("Sound Bank Test", headless=True, sample_rate=config.SAMPLE_RATE)
+    bank = sounds.SoundBank(app.sounds)
+    app.start()
+    try:
+        assert config.RUN_SPEED == 21
+        app.mixer.history.clear()
+        bank.play_footstep(20, "grass")
+        bank.play_footstep(21, "grass")
+        bank.play_footstep(13)
+        bank.play_landing("wood")
+        assert app.mixer.history == [
+            "footstep.walk.grass",
+            "footstep.run.grass",
+            "footstep.walk.gravel",
+            "footstep.land.wood",
+        ]
+        # Feet alternate, left first.
+        assert bank.footsteps.steps_taken == 3
+
+        # Facing north from the middle: ahead is clear, straight behind
+        # is all muffled, and behind your shoulder is a mix of both.
+        def mix(x, y):
+            ping = bank.play_object_at("obstacle", Listener(), x, y, 40)
+            bright = sum(ping.bright.levels)
+            muffled = sum(ping.muffled.levels)
+            return muffled / (bright + muffled)
+
+        assert mix(0, 10) == pytest.approx(0)
+        assert mix(10, 0) == pytest.approx(0)
+        assert 0.5 < mix(10, -10) < 0.9
+        assert mix(0, -10) == pytest.approx(1)
+        assert bank.play_object_at("no_such_sound", Listener(), 0, 0, 40) is None
+    finally:
+        app.shutdown()
 
 
 # ------------------------------------------------------------------
