@@ -122,6 +122,7 @@ try:
 except Exception:  # not on macOS
     _PITCH_BASE = None
 
+
 def _pump_macos_run_loop():
     """
     Give the Cocoa run loop a tiny, non-blocking turn so the macOS

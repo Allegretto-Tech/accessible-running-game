@@ -428,7 +428,8 @@ class Game:
         self.speech.speak(
             "Get ready. You are standing still at speed 0. Press W or Up Arrow "
             "to start moving. Press F1 any time for help.",
-            interrupt=False, key="intro",
+            interrupt=False,
+            key="intro",
             priority=HIGH,
         )
 
@@ -569,7 +570,9 @@ class Game:
                     text = f"Too tired to go faster. Top speed {self.cap}."
                 else:
                     text = "Top speed."
-                self.speech.speak(text, interrupt=False, key="speed", replace=True, max_age=2.0)
+                self.speech.speak(
+                    text, interrupt=False, key="speed", replace=True, max_age=2.0
+                )
                 self.speed_changed_at = None
                 return
 
@@ -614,12 +617,15 @@ class Game:
                 words += f" Tired, top speed {self.cap}."
             return words
 
-        self.speech.speak(text, interrupt=False, key="energy", priority=HIGH, replace=True)
+        self.speech.speak(
+            text, interrupt=False, key="energy", priority=HIGH, replace=True
+        )
 
     def speak_lives(self):
         self.speech.speak(
             lambda: f"{_plural(self.lives, 'life', 'lives')} left.",
-            interrupt=False, key="lives",
+            interrupt=False,
+            key="lives",
             priority=HIGH,
             replace=True,
         )
@@ -627,7 +633,8 @@ class Game:
     def speak_time(self):
         self.speech.speak(
             lambda: f"Time {format_duration(self.time)}.",
-            interrupt=False, key="time",
+            interrupt=False,
+            key="time",
             priority=HIGH,
             replace=True,
         )
@@ -665,7 +672,9 @@ class Game:
             self._launch_rocket()
             return
 
-        self.speech.speak(text, interrupt=False, key="rocket", priority=HIGH, replace=True)
+        self.speech.speak(
+            text, interrupt=False, key="rocket", priority=HIGH, replace=True
+        )
 
     def _rockets_text(self):
         if self.rockets <= 0:
@@ -697,7 +706,8 @@ class Game:
             f"Rocket launched! {round(config.ROCKET_DURATION)} seconds in the sky. "
             "Press Space to boost. "
             f"{_plural(self.rockets, 'rocket')} left.",
-            interrupt=False, key="rocket",
+            interrupt=False,
+            key="rocket",
             priority=HIGH,
             replace=True,
         )
@@ -716,7 +726,8 @@ class Game:
             self.speech.speak(
                 "Full power already! A flight lasts 2 minutes at most. "
                 f"{format_duration(left)} left.",
-                interrupt=False, key="rocket",
+                interrupt=False,
+                key="rocket",
                 priority=HIGH,
                 replace=True,
             )
@@ -736,7 +747,9 @@ class Game:
         text = f"Boost! {format_duration(left)} left."
         if longest - self.land_at < 0.5:
             text += " That's full power."
-        self.speech.speak(text, interrupt=False, key="rocket", priority=HIGH, replace=True)
+        self.speech.speak(
+            text, interrupt=False, key="rocket", priority=HIGH, replace=True
+        )
 
     def _land_rocket(self):
         self.rocketing = False
@@ -745,7 +758,8 @@ class Game:
         flown = round(self.distance - self.rocket_start_distance)
         self.speech.speak(
             f"Touchdown! The rocket carried you {_plural(flown, 'square')}.",
-            interrupt=False, key="rocket",
+            interrupt=False,
+            key="rocket",
             priority=HIGH,
             replace=True,
         )
@@ -822,7 +836,8 @@ class Game:
         self.speech.speak(
             f"Car! It's {round(config.CAR_DISTANCE)} squares ahead. Walking to it. "
             f"{_plural(self.vehicles, 'car')} left.",
-            interrupt=False, key="car",
+            interrupt=False,
+            key="car",
             priority=HIGH,
             replace=True,
         )
@@ -938,7 +953,9 @@ class Game:
         self._car_phase("accelerating")
         self._car_engine("car_accelerate", fade_out=250)
         self._car_tires(self.ground)
-        self.speech.speak("Hold on!", interrupt=False, key="car", priority=HIGH, replace=True)
+        self.speech.speak(
+            "Hold on!", interrupt=False, key="car", priority=HIGH, replace=True
+        )
 
     def _car_ride(self):
         car = self.car
@@ -959,7 +976,8 @@ class Game:
         self.speech.speak(
             f"Top speed! {round(config.CAR_RIDE_SECONDS)} second ride. Autopilot is "
             "driving, and nothing can hurt you.",
-            interrupt=False, key="car",
+            interrupt=False,
+            key="car",
             priority=HIGH,
             replace=True,
         )
@@ -1002,7 +1020,11 @@ class Game:
         self._car_phase("braking")
         self._car_engine("car_decelerate", fade_out=250)
         self.speech.speak(
-            "Ride over. Slowing down.", interrupt=False, key="car", priority=HIGH, replace=True
+            "Ride over. Slowing down.",
+            interrupt=False,
+            key="car",
+            priority=HIGH,
+            replace=True,
         )
 
     def _car_stop(self):
@@ -1040,7 +1062,8 @@ class Game:
         self.step_timer = 0.0
         self.speech.speak(
             "Engine off. The car is behind you. Press W to run.",
-            interrupt=False, key="car",
+            interrupt=False,
+            key="car",
             priority=HIGH,
             replace=True,
         )
@@ -1145,13 +1168,16 @@ class Game:
         what = "the car" if self.car is not None else "the rocket"
         self.speech.speak(
             f"Movement keys are locked while you're in {what}.",
-            interrupt=False, key="locked",
+            interrupt=False,
+            key="locked",
             replace=True,
             max_age=2.0,
         )
 
     def speak_help(self):
-        self.speech.speak(HELP_TEXT, interrupt=False, key="help", priority=NORMAL, replace=True)
+        self.speech.speak(
+            HELP_TEXT, interrupt=False, key="help", priority=NORMAL, replace=True
+        )
 
     def toggle_autopilot(self):
         """
@@ -1174,7 +1200,9 @@ class Game:
         else:
             self.sounds.play("autopilot_off")
             text = "Autopilot off. You're steering."
-        self.speech.speak(text, interrupt=False, key="autopilot", priority=HIGH, replace=True)
+        self.speech.speak(
+            text, interrupt=False, key="autopilot", priority=HIGH, replace=True
+        )
 
     # --------------------------------------------------------------
     # Autopilot brain
@@ -1416,7 +1444,9 @@ class Game:
         if len(news) == 1 and level == self.level and news[0].startswith("Level"):
             news.append(self._level_flavor())
         self.sounds.play("level_up")
-        self.speech.speak(" ".join(news), interrupt=False, key="level", priority=HIGH, replace=True)
+        self.speech.speak(
+            " ".join(news), interrupt=False, key="level", priority=HIGH, replace=True
+        )
 
     _UNLOCK_NEWS = {
         "wall": (
@@ -1590,7 +1620,8 @@ class Game:
                 self.rocket_channel = self.sounds.play("rocket_descent")
                 self.speech.speak(
                     f"Coming down in {round(config.ROCKET_WARNING_SECONDS)} seconds.",
-                    interrupt=False, key="rocket",
+                    interrupt=False,
+                    key="rocket",
                     priority=HIGH,
                     replace=True,
                 )
@@ -1712,7 +1743,9 @@ class Game:
             self.on_platform = None
             self.sounds.play("platform_fall")
             what = "the stairs" if p.kind == "stair" else "the platform"
-            self.speech.speak(f"You fell off {what}!", interrupt=False, key="platform", priority=HIGH)
+            self.speech.speak(
+                f"You fell off {what}!", interrupt=False, key="platform", priority=HIGH
+            )
             return
 
         if abs(across) > half - config.PLATFORM_EDGE_WARNING:
@@ -2001,7 +2034,8 @@ class Game:
         self.speech.speak(
             f"Multiplier! Your next {config.MULTIPLIER_POWERUPS} power-ups count "
             f"{_times_word(self.multiplier)}.",
-            interrupt=False, key="powerup",
+            interrupt=False,
+            key="powerup",
             priority=HIGH,
         )
 
@@ -2042,7 +2076,9 @@ class Game:
         else:
             self.sounds.play("energy_warning")
             text = f"Energy {level} percent."
-        self.speech.speak(text, interrupt=False, key=f"warn{level}", priority=HIGH, max_age=8.0)
+        self.speech.speak(
+            text, interrupt=False, key=f"warn{level}", priority=HIGH, max_age=8.0
+        )
 
     def _tick_safety(self):
         if self.safe_until <= 0:
@@ -2114,7 +2150,8 @@ class Game:
             f"{cause} You lost a life. "
             f"{_plural(self.lives, 'life', 'lives')} left. "
             f"You're safe for {round(config.SAFETY_SECONDS)} seconds.",
-            interrupt=False, key="life",
+            interrupt=False,
+            key="life",
             priority=URGENT,
         )
 
@@ -2148,7 +2185,8 @@ class Game:
             f"{extras}"
             f"and collected {_plural(self.powerups_collected, 'power-up')}. "
             "Press Enter to return to the main menu.",
-            interrupt=False, key="over",
+            interrupt=False,
+            key="over",
             priority=URGENT,
         )
 
@@ -2373,7 +2411,8 @@ class Game:
         if self.walls_met == 1:
             self.speech.speak(
                 "A wall is coming! Wait for the double beep, then jump.",
-                interrupt=False, key="structure",
+                interrupt=False,
+                key="structure",
                 priority=HIGH,
             )
 
@@ -2405,7 +2444,8 @@ class Game:
             self.speech.speak(
                 "A platform is coming! Line up with the knocking, and jump on the "
                 "double beep.",
-                interrupt=False, key="structure",
+                interrupt=False,
+                key="structure",
                 priority=HIGH,
             )
         if hurdle:
@@ -2457,7 +2497,8 @@ class Game:
             self.speech.speak(
                 "New: staircases. Jump onto each step on the double beep. "
                 "The steps rise in pitch as you climb.",
-                interrupt=False, key="structure",
+                interrupt=False,
+                key="structure",
                 priority=HIGH,
             )
 
@@ -2481,7 +2522,8 @@ class Game:
             self.speech.speak(
                 "New: narrow bridges, stay centered. A tone in one ear means "
                 "you're drifting toward that edge.",
-                interrupt=False, key="structure",
+                interrupt=False,
+                key="structure",
                 priority=HIGH,
             )
         if hurdle:
@@ -2521,7 +2563,12 @@ class Game:
         self.things.append(hurdle)
         self.hurdles_met[host.kind] += 1
         if self.hurdles_met[host.kind] == 1:
-            self.speech.speak(self._HURDLE_NEWS[host.kind], interrupt=False, key="hurdle", priority=HIGH)
+            self.speech.speak(
+                self._HURDLE_NEWS[host.kind],
+                interrupt=False,
+                key="hurdle",
+                priority=HIGH,
+            )
         return hurdle
 
     def _pick_powerup(self):
