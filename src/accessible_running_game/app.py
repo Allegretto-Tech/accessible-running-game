@@ -9,23 +9,21 @@ Escape or Left Arrow closes a submenu, and Control stops speech. Sit on
 an item a moment to hear its hint. On a setting, like speech rate, Left
 and Right arrows change it.
 
-The game's own speech (speech.py) keeps its message queue and its voice,
-rate, pitch, and volume settings. RunnerSpeaker wraps it so the
-framework can drive it, until Soundstage Games grows its own speech
-settings.
+The game's Speech (speech.py) is a Soundstage Games Speaker, so menus and
+the game share the framework's waiting line, keys and priorities. It
+keeps the game's own voice, rate, pitch, and volume settings until
+Soundstage Games grows its own speech settings.
 """
 
 from dataclasses import replace
 
-from soundstage_games import App, Menu, MenuItem
+from soundstage_games import HIGH, App, Menu, MenuItem
 from soundstage_games.game_area import GAME_BUSES
 from soundstage_games.screens import joined
-from soundstage_games.speech import Speaker
 
 from . import config, game
 from .sounds import STAIR_PITCHES, SoundBank
 from .speech import (
-    HIGH,
     PITCH_RANGE,
     RATE_RANGE,
     VOLUME_RANGE,
@@ -34,35 +32,6 @@ from .speech import (
 )
 
 TITLE = "Accessible Running Game"
-
-
-class RunnerSpeaker(Speaker):
-    """
-    The game's own Speech, wrapped as a Soundstage Games Speaker, so the
-    framework's menus and the Control key speak and stop through it.
-    The game itself still calls speech.say directly, for its keys and
-    priorities.
-    """
-
-    def __init__(self, speech):
-        super().__init__()
-        self.speech = speech
-
-    def _say(self, text):
-        self.speech.say(text)
-
-    def _stop(self):
-        self.speech.stop()
-
-    def pump(self):
-        self.speech.pump()
-
-    @property
-    def is_speaking(self):
-        return self.speech.busy
-
-    def shutdown(self):
-        self.speech.shutdown()
 
 
 class Runner:
@@ -766,7 +735,7 @@ def speech_options(runner):
 
     def reset(item):
         change(**vars(SpeechSettings()))
-        speech.say("Speech options reset to the defaults.", interrupt=True)
+        speech.speak("Speech options reset to the defaults.")
 
     if voices:
         voice_hint = f"{hint} There are {len(voices)} voices."
@@ -787,7 +756,7 @@ def speech_options(runner):
         menu.add_child(item)
     menu.add_item(
         "Test speech",
-        lambda item: speech.say(SPEECH_SAMPLE, interrupt=True),
+        lambda item: speech.speak(SPEECH_SAMPLE),
         hint="Press Enter to hear a sample.",
     )
     menu.add_item(
@@ -883,7 +852,7 @@ def main():
     app = App(
         TITLE,
         artist="Lawrence",
-        speaker=RunnerSpeaker(speech),
+        speaker=speech,
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
     )
@@ -898,7 +867,7 @@ def main_menu(runner):
         app.push(game.RunningArea(runner.sounds, speech))
 
     def exit_game(item):
-        speech.say("Goodbye.", interrupt=True)
+        speech.speak("Goodbye.")
         app.after(1.2, app.quit)
 
     menu = RunnerMenu(
@@ -908,7 +877,7 @@ def main_menu(runner):
     menu.add_item("Start running", start)
     menu.add_item(
         "How to play",
-        lambda item: speech.say(HOW_TO_PLAY, interrupt=True, priority=HIGH),
+        lambda item: speech.speak(HOW_TO_PLAY, priority=HIGH),
         hint="Press Enter to hear it.",
     )
     menu.add_submenu("Learn game sounds", sound_tutorial(runner))

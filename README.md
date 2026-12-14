@@ -124,7 +124,7 @@ Most sounds are mono and placed around you with equal-power panning. The long ba
 
 ## Speech
 
-Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite queue in `speech.py`. Only one sentence is given to the voice at a time, so nothing gets cut off mid-word. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. Urgent news, like losing a life, jumps ahead of the line. And news that has gone stale, like a speed that already changed again, is dropped.
+Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite waiting line, which now comes from Soundstage Games, the framework the game runs on, with `speech.py` as its voice. Only one sentence is given to the voice at a time. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. More important news, like losing a life, jumps ahead of the line, and cuts off less important speech that's talking. And news that has gone stale, like a speed that already changed again, is dropped.
 
 ## Speech options
 

@@ -5,6 +5,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
+from soundstage_games import URGENT
 
 from accessible_running_game import config, game
 from accessible_running_game.game import Game, Thing
@@ -317,15 +318,13 @@ def test_speed_speech_is_debounced():
 
 def test_speech_dedupes_by_key():
     s = Speech(enabled=False)
-    s._current = ("busy", None)
-    s._current_deadline = float("inf")
-    s.say("Energy 50", key="energy")
-    s.say("Energy 49", key="energy")
-    s.say("Hurt", key="life", priority=3)
-    assert [m.text for m in s._queue] == ["Energy 49", "Hurt"]
-    s._current = None
-    s.pump()
-    s.pump()
+    s._utterance = "busy"
+    s.speak("Energy 50", interrupt=False, key="energy")
+    s.speak("Energy 49", interrupt=False, key="energy")
+    s.speak("Hurt", interrupt=False, key="life", priority=URGENT)
+    assert [m.text for m in s.waiting] == ["Energy 49", "Hurt"]
+    s._utterance = None
+    s.update()
     assert s.history == ["Hurt", "Energy 49"]
 
 
@@ -398,7 +397,7 @@ def test_t_speaks_time():
     run(g, 65.5)
     g.speak_time()
     for _ in range(5):
-        g.speech.pump()
+        g.speech.update()
     assert "Time 1 minute and 5 seconds." in g.speech.history
 
 

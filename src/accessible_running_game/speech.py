@@ -12,29 +12,13 @@ avoids the hangs and silence you get from driving it with
 runAndWait() on a background thread. (Borrowed from Accessible
 Survival Game.)
 
-On top of that sits our own queue. Only one sentence is handed to the
-engine at a time, and the next one waits until the engine says it
-finished. That lets us be smart about what is waiting:
-
-    key        Messages about the same thing share a key, like
-               "speed" or "energy". A new message replaces any older
-               one with the same key that hasn't been spoken yet, so
-               holding W never stacks up "speed 3, speed 4, speed 5".
-
-    priority   Urgent news (you got hurt, game over) jumps ahead of
-               chit-chat waiting in line, without cutting off the
-               sentence currently being spoken.
-
-    replace    If the sentence being spoken right now has the same key
-               (you pressed E twice), it is fine to cut it short and
-               say the fresh answer, because it's the same topic.
-
-    max_age    Some news goes stale. "Speed 12" that waited four
-               seconds is probably wrong by now, so it is dropped.
-
-    text       Can be a function instead of a string. It is called at
-               the moment of speaking, so "Energy 63 percent" is always
-               the current number, not the number when you pressed E.
+The waiting line, with keys, priorities, replace, max_age and text
+that's a function called at the moment of speaking, now lives in
+Soundstage Games: Speech is a framework Speaker, so the game speaks
+with speak(text, interrupt=False, key=..., priority=...) and the
+framework hands this class one sentence at a time. Priorities (LOW,
+NORMAL, HIGH and URGENT) come from soundstage_games too. A higher
+priority cuts off lower speech that's talking.
 
 Every public method swallows errors: if speech breaks, the game keeps
 running and messages are printed to the terminal instead.
@@ -52,8 +36,10 @@ import json
 import os
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from soundstage_games import Speaker
 
 try:
     import pyttsx3
@@ -136,25 +122,6 @@ try:
 except Exception:  # not on macOS
     _PITCH_BASE = None
 
-LOW = 0
-NORMAL = 1
-HIGH = 2
-URGENT = 3
-
-
-@dataclass
-class _Message:
-    text: object
-    key: object
-    priority: int
-    created: float
-    max_age: object
-    order: int = field(default=0)
-
-    def resolve(self):
-        return self.text() if callable(self.text) else self.text
-
-
 def _pump_macos_run_loop():
     """
     Give the Cocoa run loop a tiny, non-blocking turn so the macOS
@@ -171,17 +138,23 @@ def _pump_macos_run_loop():
         pass
 
 
-class Speech:
+class Speech(Speaker):
+    """
+    The game's voice: pyttsx3 with the player's voice, rate, pitch and
+    volume, as a Soundstage Games Speaker. The framework's line hands it
+    one sentence at a time, and pyttsx3's finished-utterance event says
+    when each one is done.
+    """
+
     def __init__(self, enabled=True, settings=None):
+        super().__init__()
         self._engine = None
-        self._queue = []
-        self._counter = itertools.count()
-        self._current = None  # (utterance name, key) being spoken
-        self._current_deadline = 0.0
+        self._names = itertools.count()
+        self._utterance = None  # the name of the sentence being spoken
+        self._deadline = 0.0
         self._base_pitch = None  # the current voice's normal pitch (macOS)
         self._applied_voice = None
         self.settings = (settings or SpeechSettings()).clamped()
-        self.history = []  # everything spoken, for tests and debugging
 
         if enabled and pyttsx3 is not None:
             try:
@@ -296,67 +269,17 @@ class Speech:
             pass
 
     # --------------------------------------------------------------
-    # Public API
+    # The Speaker's backend parts
     # --------------------------------------------------------------
 
-    def say(
-        self,
-        text,
-        key=None,
-        priority=NORMAL,
-        interrupt=False,
-        replace=False,
-        max_age=None,
-    ):
-        """
-        Queue something to say. Never blocks.
-
-        interrupt=True stops everything (current sentence and queue)
-        and says this right away. Menus use it so arrowing quickly
-        always speaks the item you are on now.
-        """
-
-        if not text:
-            return
-
-        now = time.monotonic()
-
-        if interrupt:
-            self.stop()
-        else:
-            if key is not None:
-                self._queue = [m for m in self._queue if m.key != key]
-                if replace and self._current and self._current[1] == key:
-                    self._stop_engine()
-
-        self._queue.append(
-            _Message(text, key, priority, now, max_age, next(self._counter))
-        )
-        self._feed()
-
-    def stop(self):
-        """
-        Silence speech right now and forget everything waiting.
-        """
-
-        self._queue.clear()
-        self._stop_engine()
-
-    def clear_pending(self):
-        """
-        Forget what is waiting, but let the current sentence finish.
-        """
-
-        self._queue.clear()
-
     @property
-    def busy(self):
-        return self._current is not None or bool(self._queue)
+    def is_speaking(self):
+        return self._utterance is not None
 
     def pump(self):
         """
-        Let the engine work and hand it the next message when it is
-        free. Call once per frame from the main thread.
+        Let the engine work. The framework calls this once per frame,
+        then hands over the next waiting sentence when this one is done.
         """
 
         if self._engine is not None:
@@ -368,10 +291,8 @@ class Speech:
                 pass
 
         # Safety net in case the engine never reports "finished".
-        if self._current and time.monotonic() > self._current_deadline:
-            self._current = None
-
-        self._feed()
+        if self._utterance and time.monotonic() > self._deadline:
+            self._utterance = None
 
     def shutdown(self):
         engine, self._engine = self._engine, None
@@ -386,56 +307,7 @@ class Speech:
         except Exception:
             pass
 
-    # --------------------------------------------------------------
-    # Internals
-    # --------------------------------------------------------------
-
-    def _stop_engine(self):
-        self._current = None
-        if self._engine is not None:
-            try:
-                self._engine.stop()
-            except Exception:
-                pass
-
-    def _on_finished(self, name, completed):
-        if self._current and self._current[0] == name:
-            self._current = None
-
-    def _next_message(self):
-        """
-        Highest priority first; oldest first within a priority. Stale
-        messages are thrown away.
-        """
-
-        now = time.monotonic()
-        self._queue = [
-            m for m in self._queue if m.max_age is None or now - m.created <= m.max_age
-        ]
-        if not self._queue:
-            return None
-        best = max(self._queue, key=lambda m: (m.priority, -m.order))
-        self._queue.remove(best)
-        return best
-
-    def _feed(self):
-        if self._current is not None:
-            return
-
-        message = self._next_message()
-        if message is None:
-            return
-
-        try:
-            text = message.resolve()
-        except Exception:
-            text = None
-        if not text:
-            return
-
-        self.history.append(text)
-        name = f"u{message.order}"
-
+    def _say(self, text):
         if self._engine is None:
             print(f"[speech] {text}")
             return
@@ -443,10 +315,23 @@ class Speech:
         # Generous estimate of how long this takes to say.
         words = max(1, len(text.split()))
         estimate = words / (self.settings.rate / 60.0) * 1.6 + 2.0
-        self._current = (name, message.key)
-        self._current_deadline = time.monotonic() + estimate
+        name = f"u{next(self._names)}"
+        self._utterance = name
+        self._deadline = time.monotonic() + estimate
 
         try:
             self._engine.say(text, name)
         except Exception:
-            self._current = None
+            self._utterance = None
+
+    def _stop(self):
+        self._utterance = None
+        if self._engine is not None:
+            try:
+                self._engine.stop()
+            except Exception:
+                pass
+
+    def _on_finished(self, name, completed):
+        if self._utterance == name:
+            self._utterance = None

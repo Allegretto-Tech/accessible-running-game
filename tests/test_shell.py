@@ -2,7 +2,7 @@
 The menus and game screen, driven headlessly through Soundstage Games.
 
 A headless App has no window, sound card, or voice. The game's Speech
-is turned off, and RunnerSpeaker's history holds what the menus said.
+is turned off, and its history holds what the menus and game said.
 """
 
 import pytest
@@ -20,7 +20,7 @@ def runner(monkeypatch, tmp_path):
     app = App(
         shell.TITLE,
         headless=True,
-        speaker=shell.RunnerSpeaker(voice),
+        speaker=voice,
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
     )
