@@ -38,7 +38,7 @@ def said(runner):
 def test_main_menu_opens_with_its_intro(runner):
     assert said(runner) == (
         "Welcome to Accessible Running Game. Use up and down arrows, then Enter. "
-        "Main menu. Start running. Menu item. One of five"
+        "Main menu. Start running. Menu item. One of six"
     )
 
 

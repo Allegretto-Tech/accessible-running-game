@@ -843,6 +843,8 @@ HOW_TO_PLAY = (
     "In the game, press E for energy, L for lives, T for time, R for rockets, "
     "V for cars, "
     "and F1 for help. "
+    "If you can't hear left and right well, turn on mono assist in Settings. "
+    "It calls out what's coming and where, and F2 tells you everything around you. "
     "Press Escape to go back to the menu."
 )
 
@@ -882,5 +884,10 @@ def main_menu(runner):
     )
     menu.add_submenu("Learn game sounds", sound_tutorial(runner))
     menu.add_submenu("Speech options", speech_options(runner))
+    menu.add_item(
+        "Settings",
+        lambda item: app.open_settings(),
+        hint="Sound volumes, including footsteps, mono assist and captions.",
+    )
     menu.add_item("Exit", exit_game)
     return menu

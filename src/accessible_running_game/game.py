@@ -132,6 +132,23 @@ SECTION_KINDS = ("platform", "stair", "bridge")
 SPECIAL_KINDS = config.SPECIAL_ORDER
 # The special obstacles that can carry a hurdle across their top.
 HURDLE_HOSTS = ("platform", "bridge")
+# What Soundstage's mono assist calls each kind of thing, and how
+# serious it is, from 1 to 5: things that cost a life first, then the
+# gap, then things to jump onto, then lives and the other power-ups.
+CALLOUTS = {
+    "obstacle": ("obstacle", 5),
+    "wall": ("wall", 5),
+    "hurdle": ("hurdle", 5),
+    "gap": ("gap", 4),
+    "platform": ("platform", 3),
+    "stair": ("stairs", 3),
+    "bridge": ("bridge", 3),
+    "life": ("life", 2),
+    "energy": ("energy", 1),
+    "rocket": ("rocket", 1),
+    "multiplier": ("multiplier", 1),
+    "vehicle": ("car", 1),
+}
 
 
 @dataclass(eq=False)
@@ -2728,6 +2745,12 @@ class RunningArea(GameArea):
 
     W and S (or Up and Down) repeat on their own quick timer while held,
     like before, instead of the framework's slower key repeat.
+
+    Every frame, the things in the world are handed to Soundstage's
+    mono assist, so a player with it on hears them called out ("hurdle
+    front left"), a chime as each comes into view, and the sonar for
+    lining up. Each is heard from its nearest point, like its pings.
+    Nothing is called out in a car or a rocket, since you can't steer.
     """
 
     def __init__(self, sounds, speech):
@@ -2738,6 +2761,8 @@ class RunningArea(GameArea):
         self.held = None  # (key, delta, next_repeat_time) for W or S held
         self.clock_time = 0.0
         self.announced = False
+        # Things mono assist is watching: id(thing) -> (thing, source).
+        self.named = {}
 
     def on_pushed(self):
         # The game speaks its own "Get ready" intro when it starts.
@@ -2814,9 +2839,49 @@ class RunningArea(GameArea):
             if any(self.is_held(k) for k in _LEFT_KEYS):
                 turn -= 1
         game.update(dt, turn)
+        self.update_mono()
+
+    def update_mono(self):
+        """
+        Keep mono assist up to date: the area's listener stands where
+        you are, facing your heading, and every thing worth calling out
+        is tracked at its nearest point. Things that are gone, or no
+        longer worth calling out, are removed.
+        """
+
+        game = self.game
+        self.listener.move_to(game.x, game.y)
+        self.listener.facing = game.heading % 360
+        wanted = {}
+        if not game.over and not game.controls_locked:
+            wanted = {id(t): t for t in game.things if self.calls_out(t)}
+        for key in list(self.named):
+            if key not in wanted:
+                self.named.pop(key)[1].remove()
+        for key, thing in wanted.items():
+            x, y = game.nearest_point(thing)
+            if key in self.named:
+                self.named[key][1].move_to(x, y)
+            else:
+                name, priority = CALLOUTS[thing.kind]
+                self.named[key] = (thing, self.track(name, x, y, priority))
+
+    def calls_out(self, thing):
+        """
+        Whether mono assist should call a thing out: anything that
+        still pings, except car pickups, things you've jumped over, the
+        swarm under a platform, and any stair but the first.
+        """
+
+        if thing.kind not in CALLOUTS or thing.cleared or thing.extra.get("car"):
+            return False
+        if thing.kind == "stair" and thing.extra["step"] > 0:
+            return False
+        return self.game._should_ping(thing)
 
     def leave(self):
         """Stop every sound and the speech, and go back to the main menu."""
+        self.named.clear()
         self.speech.silence()
         self.bank.stop_all()
         self.app.sounds.play("ui.menu.back")
