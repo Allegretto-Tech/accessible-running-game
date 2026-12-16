@@ -32,13 +32,20 @@ FAST_SQUARES_PER_STEP = 10.0
 # way up the speed range.
 RUN_SPEED = 21
 
-# The ground under your feet. "default" is the original gravel path.
-# Every so often (a random number of seconds between the two values,
-# counting only time you're moving) the ground quietly changes to a
-# different texture. Platforms, stairs, and bridges are always wood.
+# The ground's textures, which the car's tyres have their own sounds
+# for. "default" is the original gravel path. Every so often (a random
+# number of seconds between the two values, counting only time you're
+# moving) you run into a new zone, like a forest or a rainy city, with
+# its own Soundstage ambience and footsteps, and the tyres follow its
+# main ground. Platforms, stairs, and bridges are always wood.
 GROUND_TEXTURES = ("default", "rocks", "wood", "metal", "tile", "grass", "concrete")
 GROUND_CHANGE_SECONDS = (20.0, 60.0)
 RAISED_TEXTURE = "wood"
+
+# How loud zone ambiences play next to everything else, so they never
+# cover the obstacle pings. The player's Ambience volume setting goes
+# on top.
+AMBIENCE_VOLUME = 0.5
 
 # Holding W or S: wait this long, then repeat this often.
 SPEED_REPEAT_DELAY = 0.35

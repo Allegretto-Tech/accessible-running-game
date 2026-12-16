@@ -5,7 +5,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
-from soundstage_games import URGENT
+from soundstage_games import INDOOR, OUTDOOR, URGENT
 
 from accessible_running_game import config, game
 from accessible_running_game.game import Game, Thing
@@ -19,17 +19,19 @@ class FakeSounds:
         self.played = []
         self.pans = []
         self.steps = []
+        self.step_zones = []
 
     def play(self, name, pan=0.0, volume=1.0, loops=0, fade_ms=0):
         self.played.append(name)
         self.pans.append((name, pan))
         return None
 
-    def play_footstep(self, level, texture="default"):
+    def play_footstep(self, level, texture="default", zone=None):
         self.played.append("footstep")
         self.steps.append(texture)
+        self.step_zones.append(zone)
 
-    def play_landing(self, texture="default"):
+    def play_landing(self, texture="default", zone=None):
         self.played.append(f"land_{texture}")
 
     def play_speed_change(self, level, up):
@@ -150,7 +152,8 @@ def test_jump_doubles_distance_and_avoids_obstacles():
     assert g.distance == pytest.approx(2 * 2 * game.velocity(10), rel=0.02)
     assert g.lives == 1 and not g.over
     assert g.obstacles_jumped == 1
-    assert "jump_takeoff" in g.sounds.played and "land_default" in g.sounds.played
+    assert "jump_takeoff" in g.sounds.played
+    assert f"land_{g.ground}" in g.sounds.played
     assert g.speed == 10
 
 
@@ -989,40 +992,71 @@ def test_autopilot_crosses_bridges_and_climbs_stairs():
 
 
 # ------------------------------------------------------------------
-# Ground textures
+# Zones and ground textures
 # ------------------------------------------------------------------
 
 
-def test_ground_changes_every_twenty_to_sixty_seconds_of_moving():
+def test_zones_change_every_twenty_to_sixty_seconds_of_moving():
     g = make_game(seed=4)
-    run(g, 120.0)  # standing still: the ground never changes
-    assert g.ground == "default"
+    start = g.zone
+    run(g, 120.0)  # standing still: the zone never changes
+    assert g.zone == start
 
     g.speed = 5
-    grounds, changes, last = ["default"], [], 0.0
+    zones, changes, last = [start], [], 0.0
     for i in range(round(1200 / DT)):
         g.update(DT)
-        if g.ground != grounds[-1]:
+        if g.zone != zones[-1]:
             changes.append(i * DT - last)
             last = i * DT
-            grounds.append(g.ground)
-    assert all(
-        a != b for a, b in zip(grounds, grounds[1:], strict=False)
-    )  # always a new one
-    assert set(grounds) == set(config.GROUND_TEXTURES)  # default included
+            zones.append(g.zone)
+    assert all(a != b for a, b in zip(zones, zones[1:], strict=False))
+    assert set(zones) == set(OUTDOOR)  # every outdoor zone turns up
     low, high = config.GROUND_CHANGE_SECONDS
     assert all(low - 0.1 <= gap <= high + 0.1 for gap in changes[1:])
 
 
-def test_ground_change_is_silent_and_does_not_change_the_game():
+def test_the_tyres_follow_the_zones_main_ground():
+    g = make_game(seed=4)
+    for zone in OUTDOOR:
+        g.zone = zone
+        assert game.tire_texture(zone) in config.GROUND_TEXTURES
+    assert game.tire_texture("forest") == "grass"
+    assert game.tire_texture("city") == "concrete"
+    assert game.tire_texture("snowy weather") == "default"
+
+
+def test_a_zone_change_does_not_change_the_game():
     a, b = make_game(seed=5), make_game(seed=5)
-    b.next_ground_change = 0.5  # b's ground changes early, a's doesn't
+    start = a.zone
+    b.next_ground_change = 0.5  # b's zone changes early, a's doesn't
     for g in (a, b):
         g.speed = 8
         run(g, 3.0)
-    assert a.ground == "default" and b.ground != "default"
+    assert a.zone == start and b.zone != start
     assert a.speech.history == b.speech.history
     assert a.rng.random() == b.rng.random()
+
+
+def test_indoor_zones_can_be_chosen():
+    g = Game(FakeSounds(), Speech(enabled=False), seed=2, zones=INDOOR)
+    assert g.zone in INDOOR
+    g.speed = 10
+    run(g, 200.0)
+    assert g.zone in INDOOR
+
+
+def test_both_runs_through_every_zone():
+    choices = game.ZONE_CHOICES
+    assert set(choices["both"]) == set(OUTDOOR) | set(INDOOR)
+    assert choices["outdoors"] == OUTDOOR
+
+
+def test_footsteps_follow_the_zone_on_the_ground():
+    g = make_game()
+    g.change_speed(+1)
+    run(g, 2.0)
+    assert set(g.sounds.step_zones) == {g.zone}
 
 
 def test_footsteps_and_landings_use_the_ground():
@@ -1044,8 +1078,10 @@ def test_platforms_stairs_and_bridges_are_wooden():
     g.jump()
     run(g, 2.2)
     g.sounds.steps.clear()
+    g.sounds.step_zones.clear()
     run(g, 2.0)
     assert g.on_platform is not None and set(g.sounds.steps) == {"wood"}
+    assert set(g.sounds.step_zones) == {None}  # wood, not the zone's ground
 
     g = make_game()
     g.ground = "tile"

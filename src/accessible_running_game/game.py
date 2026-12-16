@@ -34,7 +34,16 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from soundstage_games import HIGH, NORMAL, URGENT, GameArea, Listener
+from soundstage_games import (
+    AMBIENCES,
+    HIGH,
+    INDOOR,
+    NORMAL,
+    OUTDOOR,
+    URGENT,
+    GameArea,
+    Listener,
+)
 from soundstage_games.positional import place
 from soundstage_games.screens import joined
 
@@ -132,6 +141,20 @@ SECTION_KINDS = ("platform", "stair", "bridge")
 SPECIAL_KINDS = config.SPECIAL_ORDER
 # The special obstacles that can carry a hurdle across their top.
 HURDLE_HOSTS = ("platform", "bridge")
+# Which zones each choice of the Zones setting runs through.
+ZONE_CHOICES = {"outdoors": OUTDOOR, "indoors": INDOOR, "both": OUTDOOR + INDOOR}
+
+
+def tire_texture(zone):
+    """
+    The car tyres' texture for a zone: its main ground, if the tyres
+    have a sound for it, otherwise the gravel path.
+    """
+
+    main = AMBIENCES[zone].footsteps.main
+    return main if main in config.GROUND_TEXTURES else "default"
+
+
 # What Soundstage's mono assist calls each kind of thing, and how
 # serious it is, from 1 to 5: things that cost a life first, then the
 # gap, then things to jump onto, then lives and the other power-ups.
@@ -311,7 +334,7 @@ HELP_TEXT = (
 
 
 class Game:
-    def __init__(self, sounds, speech, seed=None):
+    def __init__(self, sounds, speech, seed=None, zones=OUTDOOR):
         self.sounds = sounds
         self.speech = speech
         self.rng = random.Random(seed)
@@ -335,11 +358,15 @@ class Game:
         self.distance = 0.0
         self.step_timer = 0.0
 
-        # The ground texture underfoot. It changes every so often, with
-        # its own random numbers so the rest of the game plays out the
-        # same whichever ground you're on.
-        self.ground = "default"
+        # The zone you're running through, like "forest", which brings
+        # its own ambience and footsteps, and the ground texture the car
+        # tyres use there. The zone changes every so often, with its own
+        # random numbers so the rest of the game plays out the same
+        # whichever zone you're in.
+        self.zones = tuple(zones)
         self.ground_rng = random.Random(None if seed is None else f"ground{seed}")
+        self.zone = self.ground_rng.choice(self.zones)
+        self.ground = tire_texture(self.zone)
         self.ground_clock = 0.0
         self.next_ground_change = self._ground_interval()
 
@@ -548,6 +575,17 @@ class Game:
         return self.ground
 
     @property
+    def footing_zone(self):
+        """
+        The zone whose ground your feet follow, or None while you're up
+        on a platform, stair step, or bridge, which are always wood.
+        """
+
+        if self.on_platform is not None or self._bridge_here() is not None:
+            return None
+        return self.zone
+
+    @property
     def walls_on(self):
         return self.special_on["wall"]
 
@@ -598,7 +636,7 @@ class Game:
             self.sounds.play_speed_change(self.speed, up=True)
             if starting and not self.airborne:
                 # Your first step happens the moment you set off.
-                self.sounds.play_footstep(self.speed, self.surface)
+                self.sounds.play_footstep(self.speed, self.surface, self.footing_zone)
                 self.step_timer = 0.0
         else:
             if self.speed <= 0:
@@ -847,7 +885,9 @@ class Game:
             "duck_until": 0.0,
         }
         self.step_timer = 0.0
-        self.sounds.play_footstep(config.CAR_WALK_SPEED, self.surface)
+        self.sounds.play_footstep(
+            config.CAR_WALK_SPEED, self.surface, self.footing_zone
+        )
         # The key fob chirps from the car, so you can hear where it is.
         self.sounds.play("car_chirp")
         self.speech.speak(
@@ -1655,7 +1695,7 @@ class Game:
                 if platform is not None:
                     self._mount(platform)
                 else:
-                    self.sounds.play_landing(self.surface)
+                    self.sounds.play_landing(self.surface, self.footing_zone)
         elif self._step_level() > 0:
             level = self._step_level()
             self.step_timer += dt
@@ -1663,7 +1703,7 @@ class Game:
             if self.step_timer >= interval:
                 self.step_timer -= interval
                 self.step_timer = min(self.step_timer, interval)
-                self.sounds.play_footstep(level, self.surface)
+                self.sounds.play_footstep(level, self.surface, self.footing_zone)
 
         if not self.rocketing:
             self._stay_on_platform()
@@ -1782,8 +1822,9 @@ class Game:
 
     def _tick_ground(self, dt):
         """
-        Every 20 to 60 seconds of moving, the ground quietly changes to
-        a different texture. Nothing is said: you hear it in your feet.
+        Every 20 to 60 seconds of moving, you run into a different zone.
+        The RunningArea announces it and plays its ambience, and your
+        feet and the car's tyres follow its ground.
         """
 
         if self.speed <= 0 and not self.airborne and not self.driving:
@@ -1791,8 +1832,9 @@ class Game:
         self.ground_clock += dt
         if self.ground_clock < self.next_ground_change:
             return
-        choices = [t for t in config.GROUND_TEXTURES if t != self.ground]
-        self.ground = self.ground_rng.choice(choices)
+        choices = [z for z in self.zones if z != self.zone] or [self.zone]
+        self.zone = self.ground_rng.choice(choices)
+        self.ground = tire_texture(self.zone)
         self.ground_clock = 0.0
         self.next_ground_change = self._ground_interval()
 
@@ -2766,7 +2808,13 @@ class RunningArea(GameArea):
 
     def on_pushed(self):
         # The game speaks its own "Get ready" intro when it starts.
-        self.game = Game(self.bank, self.speech)
+        self.game = Game(self.bank, self.speech, zones=ZONE_CHOICES[self.zone_choice()])
+        self.ambience.volume = config.AMBIENCE_VOLUME
+
+    def zone_choice(self):
+        """The player's Zones setting: outdoors, indoors, or both."""
+        settings = self.app.settings
+        return settings["Zones"] if "Zones" in settings else "outdoors"
 
     def announce(self, prefix=""):
         # Nothing extra when the game first starts, so the game's own
@@ -2839,6 +2887,8 @@ class RunningArea(GameArea):
             if any(self.is_held(k) for k in _LEFT_KEYS):
                 turn -= 1
         game.update(dt, turn)
+        if not game.over and game.zone != self.zone:
+            self.set_zone(game.zone)
         self.update_mono()
 
     def update_mono(self):

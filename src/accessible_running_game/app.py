@@ -17,7 +17,7 @@ Soundstage Games grows its own speech settings.
 
 from dataclasses import replace
 
-from soundstage_games import HIGH, App, Menu, MenuItem
+from soundstage_games import HIGH, App, ListSetting, Menu, MenuItem, register_ambiences
 from soundstage_games.game_area import GAME_BUSES
 from soundstage_games.screens import joined
 
@@ -843,6 +843,9 @@ HOW_TO_PLAY = (
     "In the game, press E for energy, L for lives, T for time, R for rockets, "
     "V for cars, "
     "and F1 for help. "
+    "As you run, you pass through zones like a forest or a rainy city, each with "
+    "its own sounds and ground underfoot. Pick outdoor zones, indoor ones, or "
+    "both in Settings. "
     "If you can't hear left and right well, turn on mono assist in Settings. "
     "It calls out what's coming and where, and F2 tells you everything around you. "
     "Press Escape to go back to the menu."
@@ -857,9 +860,28 @@ def main():
         speaker=speech,
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
+        settings=game_settings(),
     )
+    # Every zone's sounds are made at startup, so a new zone never
+    # pauses the run, whichever zones the player picks.
+    register_ambiences(app.sounds)
     runner = Runner(app, speech, SoundBank(app.sounds))
     app.run(main_menu(runner))
+
+
+def game_settings():
+    """The running game's own settings, shown first in Settings."""
+    return [
+        ListSetting(
+            "Zones",
+            ["outdoors", "indoors", "both"],
+            labels=["Outdoors", "Indoors", "Both"],
+            hint=(
+                "Where you run: outdoor places like forests and cities, "
+                "indoor ones like rooms and a mansion, or both."
+            ),
+        )
+    ]
 
 
 def main_menu(runner):

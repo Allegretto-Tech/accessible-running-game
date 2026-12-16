@@ -29,7 +29,7 @@ the thing is, so a ping gets duller gradually as it swings past your
 shoulder instead of switching all at once.
 """
 
-from soundstage_games import Footsteps, register_footsteps
+from soundstage_games import AMBIENCES, Footsteps, register_footsteps
 
 from . import config, synth
 
@@ -224,27 +224,37 @@ class SoundBank:
     # Named helpers
     # --------------------------------------------------------------
 
-    def play_footstep(self, speed_level, texture="default"):
+    def play_footstep(self, speed_level, texture="default", zone=None):
         """
         One footstep through the framework's Footsteps: left and right
         feet alternate, each nudged a little to its own side, with a
         touch of random loudness, the way no two real footfalls land
         exactly alike. texture is the ground underfoot, one of
-        config.GROUND_TEXTURES.
+        config.GROUND_TEXTURES. zone, if given, is the Soundstage
+        ambience whose ground the feet follow instead, with its patches
+        (ice in the snow) and, indoors, the room's echo.
         """
 
         kind = "run" if speed_level >= config.RUN_SPEED else "walk"
-        self.footsteps.set_surface(surface(texture))
+        self._set_ground(texture, zone)
         # Faster steps land harder.
         self.footsteps.step(kind, 0.75 + 0.25 * speed_level / config.MAX_SPEED)
 
-    def play_landing(self, texture="default"):
+    def play_landing(self, texture="default", zone=None):
         """
-        Both feet hitting the ground after a jump, on this texture.
+        Both feet hitting the ground after a jump, on this texture, or
+        on the zone's ground if one is given.
         """
 
-        self.footsteps.set_surface(surface(texture))
+        self._set_ground(texture, zone)
         self.footsteps.land()
+
+    def _set_ground(self, texture, zone):
+        """Point the footsteps at a texture, or at a zone's ground."""
+        if zone is None:
+            self.footsteps.set_surface(surface(texture))
+        else:
+            self.footsteps.follow(AMBIENCES[zone])
 
     def play_speed_change(self, level, up):
         if level <= 0:
