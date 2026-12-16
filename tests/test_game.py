@@ -5,7 +5,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
-from soundstage_games import INDOOR, OUTDOOR, URGENT
+from soundstage_games import AMBIENCES, INDOOR, OUTDOOR, URGENT
 
 from accessible_running_game import config, game
 from accessible_running_game.game import Game, Thing
@@ -1046,10 +1046,11 @@ def test_indoor_zones_can_be_chosen():
     assert g.zone in INDOOR
 
 
-def test_both_runs_through_every_zone():
-    choices = game.ZONE_CHOICES
-    assert set(choices["both"]) == set(OUTDOOR) | set(INDOOR)
-    assert choices["outdoors"] == OUTDOOR
+def test_every_checkbox_on_runs_through_every_zone():
+    every = dict.fromkeys(game.ZONE_SETTINGS, True)
+    assert set(game.chosen_zones(every)) == set(AMBIENCES)
+    outdoor_only = {"Outdoor zones": True, "Indoor zones": False}
+    assert game.chosen_zones(outdoor_only) == OUTDOOR
 
 
 def test_footsteps_follow_the_zone_on_the_ground():

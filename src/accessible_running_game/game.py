@@ -40,10 +40,13 @@ from soundstage_games import (
     INDOOR,
     NORMAL,
     OUTDOOR,
+    SPECIAL,
     URGENT,
     GameArea,
     Listener,
+    register_ambiences,
 )
+from soundstage_games.footstep_sounds import SURFACES
 from soundstage_games.positional import place
 from soundstage_games.screens import joined
 
@@ -141,8 +144,31 @@ SECTION_KINDS = ("platform", "stair", "bridge")
 SPECIAL_KINDS = config.SPECIAL_ORDER
 # The special obstacles that can carry a hurdle across their top.
 HURDLE_HOSTS = ("platform", "bridge")
-# Which zones each choice of the Zones setting runs through.
-ZONE_CHOICES = {"outdoors": OUTDOOR, "indoors": INDOOR, "both": OUTDOOR + INDOOR}
+# Each zone checkbox in Settings, the zones it adds, and whether it's on
+# to begin with.
+ZONE_SETTINGS = {
+    "Outdoor zones": (OUTDOOR, True),
+    "Indoor zones": (INDOOR, False),
+    "Special zones": (SPECIAL, False),
+}
+
+# With every zone checkbox off there's no ambience, and your feet move
+# between every footstep surface instead. "default" is the gravel path.
+FREE_GROUNDS = ("default", *(name for name in SURFACES if name != "gravel"))
+
+
+def chosen_zones(settings):
+    """
+    Every zone the player's zone checkboxes turn on, outdoor first, then
+    indoor, then special. A checkbox missing from settings counts as its
+    default. With none on, it's empty: no ambience, just changing ground.
+    """
+
+    zones = ()
+    for name, (category, default) in ZONE_SETTINGS.items():
+        if settings[name] if name in settings else default:
+            zones += category
+    return zones
 
 
 def tire_texture(zone):
@@ -362,11 +388,13 @@ class Game:
         # its own ambience and footsteps, and the ground texture the car
         # tyres use there. The zone changes every so often, with its own
         # random numbers so the rest of the game plays out the same
-        # whichever zone you're in.
+        # whichever zone you're in. With no zones, zone is None and
+        # underfoot moves between every footstep surface instead.
         self.zones = tuple(zones)
         self.ground_rng = random.Random(None if seed is None else f"ground{seed}")
-        self.zone = self.ground_rng.choice(self.zones)
-        self.ground = tire_texture(self.zone)
+        self.zone = None
+        self.underfoot = None
+        self._next_ground()
         self.ground_clock = 0.0
         self.next_ground_change = self._ground_interval()
 
@@ -572,7 +600,7 @@ class Game:
 
         if self.on_platform is not None or self._bridge_here() is not None:
             return config.RAISED_TEXTURE
-        return self.ground
+        return self.underfoot
 
     @property
     def footing_zone(self):
@@ -1832,11 +1860,31 @@ class Game:
         self.ground_clock += dt
         if self.ground_clock < self.next_ground_change:
             return
-        choices = [z for z in self.zones if z != self.zone] or [self.zone]
-        self.zone = self.ground_rng.choice(choices)
-        self.ground = tire_texture(self.zone)
+        self._next_ground()
         self.ground_clock = 0.0
         self.next_ground_change = self._ground_interval()
+
+    def _next_ground(self):
+        """
+        Move on to new ground. With zones, that's a different zone, and
+        your feet follow its ground. With none, it's a different footstep
+        surface and no ambience. Either way the car tyres take the
+        ground's texture when they have a sound for it, otherwise the
+        gravel path's.
+        """
+
+        if self.zones:
+            choices = [z for z in self.zones if z != self.zone] or [self.zone]
+            self.zone = self.ground_rng.choice(choices)
+            self.underfoot = tire_texture(self.zone)
+        else:
+            self.zone = None
+            choices = [g for g in FREE_GROUNDS if g != self.underfoot]
+            self.underfoot = self.ground_rng.choice(choices)
+        if self.underfoot in config.GROUND_TEXTURES:
+            self.ground = self.underfoot
+        else:
+            self.ground = "default"
 
     # --------------------------------------------------------------
     # Bridges
@@ -2808,13 +2856,13 @@ class RunningArea(GameArea):
 
     def on_pushed(self):
         # The game speaks its own "Get ready" intro when it starts.
-        self.game = Game(self.bank, self.speech, zones=ZONE_CHOICES[self.zone_choice()])
+        zones = chosen_zones(self.app.settings)
+        # Zones turned on since startup are made now, before the run
+        # starts, so a new zone never pauses the run.
+        if zones:
+            register_ambiences(self.app.sounds, *zones)
+        self.game = Game(self.bank, self.speech, zones=zones)
         self.ambience.volume = config.AMBIENCE_VOLUME
-
-    def zone_choice(self):
-        """The player's Zones setting: outdoors, indoors, or both."""
-        settings = self.app.settings
-        return settings["Zones"] if "Zones" in settings else "outdoors"
 
     def announce(self, prefix=""):
         # Nothing extra when the game first starts, so the game's own
