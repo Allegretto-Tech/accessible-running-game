@@ -1,22 +1,22 @@
 """
 The menus and game screen, driven headlessly through Soundstage Games.
 
-A headless App has no window, sound card, or voice. The game's Speech
-is turned off, and its history holds what the menus and game said.
+A headless App has no window, sound card, or voice. It speaks through
+Soundstage's silent RecordingSpeaker, whose history holds what the menus
+and game said.
 """
 
 import pytest
 from soundstage_games import App, Menu
+from soundstage_games.speech import RecordingSpeaker
 
 from accessible_running_game import app as shell
-from accessible_running_game import config, game, speech
+from accessible_running_game import config, game
 
 
 @pytest.fixture
 def runner(monkeypatch, tmp_path):
-    # Never touch the real speech settings file.
-    monkeypatch.setattr(speech, "SETTINGS_PATH", tmp_path / "speech.json")
-    voice = speech.Speech(enabled=False)
+    voice = RecordingSpeaker()
     app = App(
         shell.TITLE,
         headless=True,
@@ -24,7 +24,7 @@ def runner(monkeypatch, tmp_path):
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
     )
-    runner = shell.Runner(app, voice, shell.SoundBank(app.sounds))
+    runner = shell.Runner(app, shell.SoundBank(app.sounds))
     app.start()
     app.push(shell.main_menu(runner))
     yield runner
@@ -38,7 +38,7 @@ def said(runner):
 def test_main_menu_opens_with_its_intro(runner):
     assert said(runner) == (
         "Welcome to Accessible Running Game. Use up and down arrows, then Enter. "
-        "Main menu. Start running. Menu item. One of six"
+        "Main menu. Start running. Menu item. One of five"
     )
 
 
@@ -117,20 +117,33 @@ def test_leaving_the_tutorial_cuts_off_a_sequence(runner):
     assert "footstep.walk.gravel" not in app.mixer.history
 
 
-def test_speech_options_adjust_with_left_and_right(runner):
+def test_the_main_menu_has_no_speech_options(runner):
+    names = [item.name for item in runner.app.top.items]
+    assert "Speech options" not in names
+    assert names == [
+        "Start running",
+        "How to play",
+        "Learn game sounds",
+        "Settings",
+        "Exit",
+    ]
+
+
+def test_speech_settings_live_in_soundstages_settings(runner):
     app = runner.app
-    for _ in range(3):
-        app.press("down")
+    app.press("end")
+    app.press("up")
     app.press("enter")
-    assert app.top.title == "Speech options"
-    app.press("down")  # Rate
-    before = runner.speech.settings.rate
-    app.press("right")
-    assert runner.speech.settings.rate > before
-    assert said(runner).startswith("Rate: ")
-    app.press("left")
-    assert runner.speech.settings.rate == before
-    assert app.top.title == "Speech options"  # Left adjusted, didn't close
+    names = [group.name for group in app.top.children]
+    assert "Speech" in names
+    speech = app.top.children[names.index("Speech")]
+    speech_names = [c.name for c in speech.children]
+    for name in ("Speech rate", "Speech volume", "Pitch"):
+        assert name in speech_names
+
+
+def test_the_runner_speaks_through_the_apps_speaker(runner):
+    assert runner.speech is runner.app.speaker
 
 
 def test_exit_quits_after_saying_goodbye(runner):

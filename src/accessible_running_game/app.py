@@ -1,28 +1,25 @@
 """
 The application shell: menus, speech, and sound, on Soundstage Games.
 
-Main menu items: Start running, How to play, Learn game sounds, Speech
-options, and Exit. These are Soundstage Games menus: Up and Down arrows
+Main menu items: Start running, How to play, Learn game sounds,
+Settings, and Exit. These are Soundstage Games menus: Up and Down arrows
 move (wrapping at the ends), Home and End jump to the first and last
 item, a letter jumps to the next item starting with it, Enter chooses,
 Escape or Left Arrow closes a submenu, and Control stops speech. Sit on
-an item a moment to hear its hint. On a setting, like speech rate, Left
-and Right arrows change it.
+an item a moment to hear its hint.
 
-The game's Speech (speech.py) is a Soundstage Games Speaker, so menus and
-the game share the framework's waiting line, keys and priorities. It
-keeps the game's own voice, rate, pitch, and volume settings until
-Soundstage Games grows its own speech settings.
+Speech is Soundstage Games' own: the App picks the voice for the
+computer (pyttsx3 on macOS and Windows, speech-dispatcher on Linux), and
+its rate, volume, pitch and voice live in Settings, shared with every
+Soundstage game. Menus and the game share its waiting line, keys and
+priorities.
 """
-
-from dataclasses import replace
 
 from soundstage_games import (
     HIGH,
     App,
     BoolSetting,
     Menu,
-    MenuItem,
     register_ambiences,
 )
 from soundstage_games.game_area import GAME_BUSES
@@ -30,29 +27,27 @@ from soundstage_games.screens import joined
 
 from . import config, game
 from .sounds import STAIR_PITCHES, SoundBank
-from .speech import (
-    PITCH_RANGE,
-    RATE_RANGE,
-    VOLUME_RANGE,
-    Speech,
-    SpeechSettings,
-)
 
 TITLE = "Accessible Running Game"
 
 
 class Runner:
     """
-    Everything the menus share: the framework App, the game's Speech,
-    and its SoundBank. later() runs something after a pause, for sound
+    Everything the menus share: the framework App, its speech, and the
+    game's SoundBank. later() runs something after a pause, for sound
     sequences in the tutorial, and remembers it so it can be cancelled.
     """
 
-    def __init__(self, app, speech, sounds):
+    def __init__(self, app, sounds):
         self.app = app
-        self.speech = speech
         self.sounds = sounds
         self.pending = []
+
+    @property
+    def speech(self):
+        """The App's Speaker. It starts once the window is up, so ask
+        for it when it's needed, not while building menus."""
+        return self.app.speaker
 
     def later(self, seconds, action):
         self.pending.append(self.app.after(seconds, action))
@@ -110,48 +105,6 @@ class SoundsMenu(RunnerMenu):
         self.runner.cancel_pending()
         self.app.mixer.stop_buses(GAME_BUSES)
         super().on_popped()
-
-
-class AdjustableItem(MenuItem):
-    """
-    A menu item for a setting. adjust(step) is called with -1 for Left
-    Arrow and 1 for Right Arrow, and returns False if it's already at
-    that end.
-    """
-
-    def __init__(self, name, adjust, hint=""):
-        super().__init__(name, hint=hint)
-        self.adjust = adjust
-
-
-class OptionsMenu(RunnerMenu):
-    """
-    A menu whose AdjustableItems change with Left and Right arrows,
-    saying the new value. Left Arrow on any other item still closes the
-    menu, like every submenu.
-    """
-
-    def __init__(self, runner, title, intro=""):
-        super().__init__(title, intro)
-        self.runner = runner
-
-    def handle_key(self, event):
-        item = self.focused
-        if (
-            event.key in ("left", "right")
-            and not event.primary
-            and isinstance(item, AdjustableItem)
-        ):
-            self._cancel_hint()
-            changed = item.adjust(-1 if event.key == "left" else 1)
-            # A blocked thud means it's already at the end.
-            if changed:
-                self.app.sounds.play("ui.menu.move")
-            else:
-                self.runner.sounds.play("speed_blocked")
-            self.speak(item.name)
-            return True
-        return super().handle_key(event)
 
 
 # ==================================================================
@@ -672,110 +625,6 @@ def sound_tutorial(runner):
 
 
 # ==================================================================
-# Speech options
-# ==================================================================
-
-SPEECH_SAMPLE = "This is how the game will sound. Speed 12. Energy 80 percent."
-
-
-def _step_number(value, limits, step):
-    """
-    Move a number one step within (lowest, highest, step). Returns the
-    new value, or None if it's already at that end.
-    """
-
-    low, high, size = limits
-    new = max(low, min(high, value + step * size))
-    return None if new == value else new
-
-
-def speech_options(runner):
-    """
-    Voice, rate, pitch, and volume. Left and Right arrows change the
-    one you're on, the change is heard right away, and it's saved to
-    the settings file straight away so the game remembers it.
-    """
-
-    speech = runner.speech
-    voices = speech.voices()
-    hint = "Left and right arrows change it."
-
-    def voice_name():
-        wanted = speech.settings.voice
-        for voice_id, name in voices:
-            if voice_id == wanted:
-                return name
-        return "System default"
-
-    def labels():
-        st = speech.settings
-        voice_item.name = f"Voice: {voice_name()}"
-        rate_item.name = f"Rate: {st.rate} words per minute"
-        pitch_item.name = f"Pitch: {st.pitch} percent"
-        volume_item.name = f"Volume: {st.volume} percent"
-
-    def change(**fields):
-        settings = replace(speech.settings, **fields)
-        speech.apply(settings)
-        speech.settings.save()
-        labels()
-
-    def adjust_voice(step):
-        if not voices:
-            return False
-        # Position -1 stands for "System default", just before the list.
-        ids = [voice_id for voice_id, _ in voices]
-        here = ids.index(speech.settings.voice) if speech.settings.voice in ids else -1
-        new = (here + 1 + step) % (len(ids) + 1) - 1
-        change(voice=None if new < 0 else ids[new])
-        return True
-
-    def adjuster(name, limits):
-        def adjust(step):
-            new = _step_number(getattr(speech.settings, name), limits, step)
-            if new is None:
-                return False
-            change(**{name: new})
-            return True
-
-        return adjust
-
-    def reset(item):
-        change(**vars(SpeechSettings()))
-        speech.speak("Speech options reset to the defaults.")
-
-    if voices:
-        voice_hint = f"{hint} There are {len(voices)} voices."
-    else:
-        voice_hint = "No voices found, so this can't be changed."
-    voice_item = AdjustableItem("Voice", adjust_voice, hint=voice_hint)
-    rate_item = AdjustableItem("Rate", adjuster("rate", RATE_RANGE), hint=hint)
-    pitch_item = AdjustableItem("Pitch", adjuster("pitch", PITCH_RANGE), hint=hint)
-    volume_item = AdjustableItem("Volume", adjuster("volume", VOLUME_RANGE), hint=hint)
-    labels()
-
-    menu = OptionsMenu(
-        runner,
-        "Speech options",
-        intro="Changes are saved automatically. Escape goes back.",
-    )
-    for item in (voice_item, rate_item, pitch_item, volume_item):
-        menu.add_child(item)
-    menu.add_item(
-        "Test speech",
-        lambda item: speech.speak(SPEECH_SAMPLE),
-        hint="Press Enter to hear a sample.",
-    )
-    menu.add_item(
-        "Reset to defaults",
-        reset,
-        hint="Press Enter to go back to the normal voice settings.",
-    )
-    menu.add_item("Back", lambda item: menu.close())
-    return menu
-
-
-# ==================================================================
 # Main menu
 # ==================================================================
 
@@ -862,11 +711,9 @@ HOW_TO_PLAY = (
 
 
 def main():
-    speech = Speech(settings=SpeechSettings.load())
     app = App(
         TITLE,
         artist="Lawrence",
-        speaker=speech,
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
         settings=game_settings(),
@@ -877,7 +724,7 @@ def main():
     zones = game.chosen_zones(app.settings)
     if zones:
         register_ambiences(app.sounds, *zones)
-    runner = Runner(app, speech, SoundBank(app.sounds))
+    runner = Runner(app, SoundBank(app.sounds))
     app.run(main_menu(runner))
 
 
@@ -903,13 +750,13 @@ def game_settings():
 
 
 def main_menu(runner):
-    app, speech = runner.app, runner.speech
+    app = runner.app
 
     def start(item):
-        app.push(game.RunningArea(runner.sounds, speech))
+        app.push(game.RunningArea(runner.sounds, runner.speech))
 
     def exit_game(item):
-        speech.speak("Goodbye.")
+        runner.speech.speak("Goodbye.")
         app.after(1.2, app.quit)
 
     menu = RunnerMenu(
@@ -919,15 +766,17 @@ def main_menu(runner):
     menu.add_item("Start running", start)
     menu.add_item(
         "How to play",
-        lambda item: speech.speak(HOW_TO_PLAY, priority=HIGH),
+        lambda item: runner.speech.speak(HOW_TO_PLAY, priority=HIGH),
         hint="Press Enter to hear it.",
     )
     menu.add_submenu("Learn game sounds", sound_tutorial(runner))
-    menu.add_submenu("Speech options", speech_options(runner))
     menu.add_item(
         "Settings",
         lambda item: app.open_settings(),
-        hint="Sound volumes, including footsteps, mono assist and captions.",
+        hint=(
+            "Speech rate, voice and pitch, sound volumes, zones, mono assist "
+            "and captions."
+        ),
     )
     menu.add_item("Exit", exit_game)
     return menu

@@ -6,10 +6,10 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
 from soundstage_games import AMBIENCES, INDOOR, OUTDOOR, URGENT
+from soundstage_games.speech import RecordingSpeaker
 
 from accessible_running_game import config, game
 from accessible_running_game.game import Game, Thing
-from accessible_running_game.speech import Speech, SpeechSettings
 
 DT = 1 / 60
 
@@ -63,7 +63,7 @@ class FakeSounds:
 
 
 def make_game(seed=1):
-    g = Game(FakeSounds(), Speech(enabled=False), seed=seed)
+    g = Game(FakeSounds(), RecordingSpeaker(), seed=seed)
     g._spawn = lambda: None  # tests place things by hand unless noted
     return g
 
@@ -255,34 +255,6 @@ def test_multiplied_lives_fill_up_then_spill_into_energy():
     assert "Extra life" in text and "energy instead" in text
 
 
-def test_speech_settings_round_trip(tmp_path):
-    path = tmp_path / "nested" / "speech.json"
-    settings = SpeechSettings(voice="some.voice", rate=260, pitch=120, volume=70)
-    assert settings.save(path)
-    assert SpeechSettings.load(path) == settings
-
-
-def test_speech_settings_survive_bad_files(tmp_path):
-    missing = tmp_path / "missing.json"
-    assert SpeechSettings.load(missing) == SpeechSettings()
-
-    broken = tmp_path / "broken.json"
-    broken.write_text("{not json")
-    assert SpeechSettings.load(broken) == SpeechSettings()
-
-    odd = tmp_path / "odd.json"
-    odd.write_text('{"rate": 9999, "pitch": "high", "volume": 0, "extra": 1}')
-    loaded = SpeechSettings.load(odd)
-    assert loaded.rate == 500 and loaded.pitch == 100 and loaded.volume == 10
-
-
-def test_disabled_speech_keeps_settings():
-    s = Speech(enabled=False, settings=SpeechSettings(rate=300))
-    assert s.settings.rate == 300 and s.voices() == []
-    s.apply(SpeechSettings(volume=50))
-    assert s.settings.volume == 50
-
-
 def test_energy_out_loses_life():
     g = make_game()
     g.lives = 2
@@ -320,14 +292,13 @@ def test_speed_speech_is_debounced():
 
 
 def test_speech_dedupes_by_key():
-    s = Speech(enabled=False)
-    s._utterance = "busy"
+    s = RecordingSpeaker()
+    s.speaking = True
     s.speak("Energy 50", interrupt=False, key="energy")
     s.speak("Energy 49", interrupt=False, key="energy")
     s.speak("Hurt", interrupt=False, key="life", priority=URGENT)
     assert [m.text for m in s.waiting] == ["Energy 49", "Hurt"]
-    s._utterance = None
-    s.update()
+    s.finish()
     assert s.history == ["Hurt", "Energy 49"]
 
 
@@ -336,7 +307,7 @@ def test_long_random_game_runs():
 
     rng = random.Random(4)
     for seed in range(5):
-        g = Game(FakeSounds(), Speech(enabled=False), seed=seed)
+        g = Game(FakeSounds(), RecordingSpeaker(), seed=seed)
         g.lives = 5
         for frame in range(60 * 240):
             if frame % 30 == 0:
@@ -631,7 +602,7 @@ def test_difficulty_grows_with_time_and_is_gentler_when_slow():
 
 
 def spawning_game(seed=1):
-    return Game(FakeSounds(), Speech(enabled=False), seed=seed)
+    return Game(FakeSounds(), RecordingSpeaker(), seed=seed)
 
 
 def test_start_has_only_one_obstacle_in_earshot():
@@ -1039,7 +1010,7 @@ def test_a_zone_change_does_not_change_the_game():
 
 
 def test_indoor_zones_can_be_chosen():
-    g = Game(FakeSounds(), Speech(enabled=False), seed=2, zones=INDOOR)
+    g = Game(FakeSounds(), RecordingSpeaker(), seed=2, zones=INDOOR)
     assert g.zone in INDOOR
     g.speed = 10
     run(g, 200.0)

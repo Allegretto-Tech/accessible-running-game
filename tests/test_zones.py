@@ -8,14 +8,14 @@ import pytest
 from soundstage_games import AMBIENCES, INDOOR, OUTDOOR, SPECIAL, App
 from soundstage_games.footstep_sounds import SURFACES
 from soundstage_games.footsteps import step_name
+from soundstage_games.speech import RecordingSpeaker
 
 from accessible_running_game import app as shell
-from accessible_running_game import config, game, speech
+from accessible_running_game import config, game
 
 
 def make_runner(monkeypatch, tmp_path, checked=None):
-    monkeypatch.setattr(speech, "SETTINGS_PATH", tmp_path / "speech.json")
-    voice = speech.Speech(enabled=False)
+    voice = RecordingSpeaker()
     app = App(
         shell.TITLE,
         headless=True,
@@ -27,7 +27,7 @@ def make_runner(monkeypatch, tmp_path, checked=None):
     if checked is not None:
         for name in game.ZONE_SETTINGS:
             app.settings.get(name).set_value(name in checked)
-    runner = shell.Runner(app, voice, shell.SoundBank(app.sounds))
+    runner = shell.Runner(app, shell.SoundBank(app.sounds))
     app.start()
     app.push(shell.main_menu(runner))
     return runner

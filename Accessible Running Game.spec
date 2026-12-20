@@ -9,6 +9,25 @@
 
 import sys
 
+# Soundstage Games picks its speech backend when the game starts, and
+# pyttsx3 picks its driver, so PyInstaller can't see either being
+# imported. Name them here so speech works when frozen: pyttsx3 on
+# macOS and Windows, speech-dispatcher's socket on Linux.
+if sys.platform == "darwin":
+    SPEECH_IMPORTS = [
+        "soundstage_games.pyttsx3_speaker",
+        "pyttsx3.drivers",
+        "pyttsx3.drivers.nsss",
+    ]
+elif sys.platform == "win32":
+    SPEECH_IMPORTS = [
+        "soundstage_games.pyttsx3_speaker",
+        "pyttsx3.drivers",
+        "pyttsx3.drivers.sapi5",
+    ]
+else:
+    SPEECH_IMPORTS = ["soundstage_games.speech_dispatcher"]
+
 APP_NAME = "Accessible Running Game"
 
 a = Analysis(
@@ -16,11 +35,7 @@ a = Analysis(
     pathex=["src"],
     binaries=[],
     datas=[],
-    # pyttsx3 picks its speech driver at run time, so PyInstaller can't
-    # see it being imported. Name them here so speech works when frozen.
-    hiddenimports=["pyttsx3.drivers", "pyttsx3.drivers.nsss"]
-    if sys.platform == "darwin"
-    else ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "pyttsx3.drivers.espeak"],
+    hiddenimports=SPEECH_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

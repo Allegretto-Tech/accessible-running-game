@@ -7,9 +7,10 @@ spawns on its own, and each test puts things where it wants them.
 import pytest
 from soundstage_games import App, SettingsDialog
 from soundstage_games.mono_sounds import SONAR, chime_name
+from soundstage_games.speech import RecordingSpeaker
 
 from accessible_running_game import app as shell
-from accessible_running_game import config, game, speech
+from accessible_running_game import config, game
 from accessible_running_game.game import CALLOUTS, Thing
 
 FRAME = 1 / 60
@@ -17,8 +18,7 @@ FRAME = 1 / 60
 
 @pytest.fixture
 def runner(monkeypatch, tmp_path):
-    monkeypatch.setattr(speech, "SETTINGS_PATH", tmp_path / "speech.json")
-    voice = speech.Speech(enabled=False)
+    voice = RecordingSpeaker()
     app = App(
         shell.TITLE,
         headless=True,
@@ -27,7 +27,7 @@ def runner(monkeypatch, tmp_path):
         channels=config.MIXER_CHANNELS,
         mono_assist="even",
     )
-    runner = shell.Runner(app, voice, shell.SoundBank(app.sounds))
+    runner = shell.Runner(app, shell.SoundBank(app.sounds))
     app.start()
     app.push(shell.main_menu(runner))
     yield runner
@@ -213,7 +213,7 @@ def test_nothing_is_said_with_mono_assist_off(runner, area):
 
 def test_the_main_menu_has_settings(runner):
     app = runner.app
-    for _ in range(4):
+    for _ in range(3):
         app.press("down")
     assert app.top.focused.name == "Settings"
     app.press("enter")

@@ -8,7 +8,7 @@ An audio-only endless running game for blind and visually impaired players. Ther
 uv run accessible-running-game
 ```
 
-The game opens on a main menu with Start running, How to play, Learn game sounds, Speech options, and Exit. Use the up and down arrows (or W and S) to move, Enter to choose, and Escape to go back. Home and End jump to the first and last item. Control stops speech anywhere.
+The game opens on a main menu with Start running, How to play, Learn game sounds, Settings, and Exit. Use the up and down arrows (or W and S) to move, Enter to choose, and Escape to go back. Home and End jump to the first and last item. Control stops speech anywhere.
 
 Learn game sounds is the best place to start. Every sound in the game is listed there with what it means, and pressing Enter plays it exactly as you will hear it in the game.
 
@@ -124,13 +124,9 @@ Most sounds are mono and placed around you with equal-power panning. The long ba
 
 ## Speech
 
-Speech uses pyttsx3 in its external loop mode, driven once per frame from the main thread, which keeps the macOS voice responsive. This idea comes from Accessible Survival Game. On top of that is a polite waiting line, which now comes from Soundstage Games, the framework the game runs on, with `speech.py` as its voice. Only one sentence is given to the voice at a time. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. More important news, like losing a life, jumps ahead of the line, and cuts off less important speech that's talking. And news that has gone stale, like a speed that already changed again, is dropped.
+Speech comes from Soundstage Games, the framework the game runs on. On macOS and Windows it talks through pyttsx3, and on Linux through speech-dispatcher, the same speech system the Orca screen reader uses. Only one sentence is given to the voice at a time. Messages about the same thing replace older ones that haven't been spoken yet, so they never pile up. More important news, like losing a life, jumps ahead of the line, and cuts off less important speech that's talking. And news that has gone stale, like a speed that already changed again, is dropped.
 
-## Speech options
-
-Speech options on the main menu lets you pick the voice, rate, pitch, and volume. Arrow up and down to a setting, then use Left and Right arrows (or A and D) to change it. Each change is spoken in the new voice right away, and a dull thud means you're already at the end of the range. Voice lists every voice installed on your computer, with its language, plus System default. Rate goes from 80 to 500 words per minute, pitch from 50 to 150 percent of the voice's normal pitch, and volume from 10 to 100 percent. Test speech plays a sample sentence, and Reset to defaults puts everything back.
-
-Your choices are saved as you make them, to `~/.accessible-running-game/speech.json`, and loaded every time the game starts. Set the `ACCESSIBLE_RUNNING_GAME_SETTINGS` environment variable to use a different file. If the file is missing or broken, the game just uses the defaults. pyttsx3 can't change pitch on macOS by itself, so the game sets it on the Mac's speech synthesizer directly.
+Speech rate, volume, pitch, and voice are in Settings, in the Speech group. Pitch moves a semitone at a time, from four lower to eight higher, and isn't offered on Windows, where the speech system can't change it. Changes are heard right away, Test voice plays a sample sentence, OK saves, and Cancel puts everything back. These settings are shared with every Soundstage game, so you only set them once.
 
 ## Tuning and tests
 

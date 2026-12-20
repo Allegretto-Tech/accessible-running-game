@@ -10,7 +10,6 @@ requires-python = ">=3.14"
 dependencies = [
     "numpy>=2.5.5",
     "pygame-ce>=2.5.8",
-    "pyttsx3>=2.99",
     "scipy>=1.18.1",
     "soundstage-games",
 ]

@@ -16,11 +16,11 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pytest
+from soundstage_games.speech import RecordingSpeaker
 from test_game import FakeSounds
 
 from accessible_running_game import config
 from accessible_running_game.game import Game
-from accessible_running_game.speech import Speech
 
 DT = 1 / 60
 
@@ -34,7 +34,7 @@ LONG_GAME_SPEEDS = (15, 30)
 
 
 def new_game(seed):
-    return Game(FakeSounds(), Speech(enabled=False), seed=seed)
+    return Game(FakeSounds(), RecordingSpeaker(), seed=seed)
 
 
 def hold_speed(g, target):
