@@ -213,7 +213,7 @@ def test_nothing_is_said_with_mono_assist_off(runner, area):
 
 def test_the_main_menu_has_settings(runner):
     app = runner.app
-    for _ in range(3):
+    for _ in range(4):
         app.press("down")
     assert app.top.focused.name == "Settings"
     app.press("enter")

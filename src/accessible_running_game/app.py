@@ -19,6 +19,8 @@ from soundstage_games import (
     HIGH,
     App,
     BoolSetting,
+    ContentNote,
+    License,
     Menu,
     register_ambiences,
 )
@@ -714,6 +716,8 @@ def main():
     app = App(
         TITLE,
         artist="Lawrence",
+        license=License.MIT,
+        content_notes=ContentNote.SUDDEN_LOUD_SOUNDS,
         sample_rate=config.SAMPLE_RATE,
         channels=config.MIXER_CHANNELS,
         settings=game_settings(),
@@ -770,6 +774,12 @@ def main_menu(runner):
         hint="Press Enter to hear it.",
     )
     menu.add_submenu("Learn game sounds", sound_tutorial(runner))
+    menu.add_item(
+        "About",
+        lambda item: runner.speech.speak(app.about_text(), priority=HIGH),
+        hint="Press Enter to hear who made the game, its license and its "
+        "content notes.",
+    )
     menu.add_item(
         "Settings",
         lambda item: app.open_settings(),
